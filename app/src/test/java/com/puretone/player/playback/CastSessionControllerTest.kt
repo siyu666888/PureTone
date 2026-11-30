@@ -5,6 +5,7 @@ import com.puretone.player.playback.cast.CastDevice
 import com.puretone.player.playback.cast.CastQueuePolicy
 import com.puretone.player.playback.cast.CastResult
 import com.puretone.player.playback.cast.CastState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +107,7 @@ class CastSessionControllerTest {
 
         var castResult: CastResult = CastResult.Success
         var stopCastThrows = false
+        var stopCastException: Throwable? = null
         /** play() 是否把渲染器拉回 PLAYING（模拟 seek-recover 成功/失败两条路径） */
         var playRecovers: Boolean = true
 
@@ -151,6 +153,7 @@ class CastSessionControllerTest {
         override suspend fun stopCast() {
             timeline += "stop"
             if (stopCastThrows) throw RuntimeException("模拟停止投屏异常")
+            stopCastException?.let { throw it }
         }
 
         override fun setVolume(volume: Int): Boolean {
@@ -323,6 +326,20 @@ class CastSessionControllerTest {
 
         assertTrue(harness.timeline.contains("play-local"))
         assertEquals("设备异常", harness.uiState.value.error)
+    }
+
+    @Test
+    fun `F7 stopCast 抛取消异常时回退必须原样向上传播`() = runTest {
+        val harness = Harness(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        harness.castPort.stopCastException = CancellationException("模拟作用域取消")
+
+        val thrown = runCatching {
+            harness.subject.fallbackToLocalPlayback("设备异常")
+        }.exceptionOrNull()
+
+        assertTrue("CancellationException 不得被 catch(Exception) 吞掉", thrown is CancellationException)
+        assertEquals("模拟作用域取消", thrown?.message)
+        assertEquals("取消后不得继续写错误态并起播", listOf("stop"), harness.timeline)
     }
 
     @Test

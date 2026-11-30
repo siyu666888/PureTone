@@ -96,6 +96,7 @@ class CrossfadeCoordinatorTest {
         /** 模拟「播放器只持有剩余尾部、完整队列绝对索引需偏移」的场景（生产中恒为 0） */
         override var queueOffset: Int = 0,
         override var repeatMode: RepeatMode = RepeatMode.ALL, // R8-3
+        override var shuffle: Boolean = false, // F1
         val callLog: MutableList<String>? = null
     ) : CrossfadeCoordinator.Host {
 
@@ -465,6 +466,24 @@ class CrossfadeCoordinatorTest {
 
         assertFalse("单曲循环不得淡化", coordinator.isCrossfading)
         assertEquals(0, primary.removeCount)
+        assertTrue(h.finalized.isEmpty())
+        assertEquals("不应通知淡化开始", 0, h.crossfadeStartedCount)
+    }
+
+    @Test
+    fun `F1 随机播放下临近结尾也不触发淡化（保留 shuffle 语义）`() = runTest {
+        val host = FakeHost(shuffle = true)
+        val (coordinator, h) = coordinator(host = host)
+        val secondary = FakePlayer()
+        coordinator.attach(secondary, ReplayGainAudioProcessor())
+        val primary = nearEndPlayer() // 已命中时间窗、有下一首、非 APE
+
+        coordinator.maybeStart(primary)
+        advanceUntilIdle()
+
+        assertFalse("随机播放不得按物理相邻索引淡化", coordinator.isCrossfading)
+        assertEquals(0, primary.removeCount)
+        assertEquals(0, secondary.startCount)
         assertTrue(h.finalized.isEmpty())
         assertEquals("不应通知淡化开始", 0, h.crossfadeStartedCount)
     }

@@ -211,6 +211,7 @@ class PlaybackManager @Inject constructor(
             override val queue: List<QueueEntry> get() = _uiState.value.queue
             override val isCasting: Boolean get() = dlnaCast.state.value.isCasting
             override val repeatMode: RepeatMode get() = _uiState.value.repeatMode // R8-3
+            override val shuffle: Boolean get() = _uiState.value.shuffle // F1
             override fun onCrossfadeStarted() { playbackFocus.cancelDuckTimeoutForCrossfade() } // R8-5
 
             override fun onFinalize(newPrimary: CrossfadePlayer, outgoing: CrossfadePlayer, nextIndex: Int) {
@@ -556,7 +557,10 @@ class PlaybackManager @Inject constructor(
         // P3-17：防御 bind 重复调用（正常生命周期 unbind→bind 各一次，不可达）。
         // 先清上一次的 settingsJob 与监听器注册，避免重复订阅设置流 / 重复回调。
         settingsJob?.cancel()
-        this.player?.let { it.removeListener(eventListener.primaryListenerFor(it)) }
+        this.player?.let {
+            it.removeListener(eventListener.primaryListenerFor(it))
+            eventListener.removePrimaryListener(it) // F2：旧实例即将释放，摘掉弱表里的强引用条目
+        }
         this.secondaryPlayer?.removeListener(eventListener.secondaryListener)
         this.player = player
         this.secondaryPlayer = secondary
@@ -614,7 +618,10 @@ class PlaybackManager @Inject constructor(
         playbackFocus.abandon()
         // 备援播放器的释放（含撤销进行中的淡化）一并交给协调器
         crossfade.detach()
-        player?.let { it.removeListener(eventListener.primaryListenerFor(it)) }
+        player?.let {
+            it.removeListener(eventListener.primaryListenerFor(it))
+            eventListener.removePrimaryListener(it) // F2：unbind 后进程级单例不再钉住旧播放器
+        }
         secondaryPlayer?.removeListener(eventListener.secondaryListener)
         player = null
         secondaryPlayer = null

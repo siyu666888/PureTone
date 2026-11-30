@@ -63,8 +63,11 @@ object LyricsTitleMatch {
      * 保留中日韩是为了让中文曲名也能做包含判定（如 `晴天（Live）` → `晴天live`）。
      */
     fun normalize(raw: String): String {
-        val sb = StringBuilder(raw.length)
-        for (ch in raw.lowercase()) {
+        // D5：先做 NFKC 把全角拉丁/数字（ＡＢＣ１２３）折成半角，否则 lowercase() 后
+        // 仍是全角字符、isLetterOrDigit() 为真被保留，与半角曲名判为不匹配。
+        val folded = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+        val sb = StringBuilder(folded.length)
+        for (ch in folded.lowercase()) {
             when {
                 ch.isLetterOrDigit() -> sb.append(ch)
                 ch.code in 0x4E00..0x9FFF -> sb.append(ch)

@@ -69,7 +69,9 @@ object M3uCodec {
                 append(escapeTitle(entry.title))
             }
             append('\n')
-            append(entry.path)
+            // D6：Android/Linux 文件名允许 \n，path 与 title 一样必须转义，
+            // 否则一首歌被拆成多条记录，重新导入时路径/标题错位。
+            append(escapeTitle(entry.path))
             append('\n')
         }
     }

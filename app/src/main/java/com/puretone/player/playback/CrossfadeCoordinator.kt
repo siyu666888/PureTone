@@ -171,6 +171,13 @@ internal class CrossfadeCoordinator(
          */
         val repeatMode: RepeatMode get() = RepeatMode.ALL
 
+        /**
+         * 随机播放是否开启。F1：开启时禁用淡化——淡化按物理相邻索引摘取「下一首」
+         * （`currentIndex + 1`），与 Media3 的 shuffle 序列语义冲突；收尾 prepend 已播
+         * 前缀还会重算 shuffle 序列，进一步偏离预期。与 R8-3 的 REPEAT_ONE 处理同构。
+         */
+        val shuffle: Boolean get() = false
+
         /** R8-5：淡化开始，宿主取消 DUCK 超时兜底（避免其写 volume=1f 与 ramp 打架） */
         fun onCrossfadeStarted() {}
 
@@ -233,6 +240,9 @@ internal class CrossfadeCoordinator(
         if (host.isCasting) return
         // R8-3：单曲循环下淡化会把下一首交给备援并换主，静默把单曲循环改写为顺序播放。
         if (host.repeatMode == RepeatMode.ONE) return
+        // F1：随机播放的下一首由 Media3 shuffle 序列决定，淡化却按物理相邻索引摘取；
+        // 收尾 prepend 已播前缀会重算 shuffle 序列。语义无法两全，与 R8-3 同构禁淡化。
+        if (host.shuffle) return
         if (crossfading) return
         val crossfadeMs = host.settings.crossfadeMs
         val duration = primary.durationMs.takeIf { it > 0 } ?: return

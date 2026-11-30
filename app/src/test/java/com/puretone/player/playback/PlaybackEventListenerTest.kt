@@ -85,6 +85,23 @@ class PlaybackEventListenerTest {
         stale.release()
     }
 
+    @Test
+    fun `F2 显式移除后同一实例取到新监听器（旧缓存条目不再钉住播放器）`() {
+        val sink = FakeSink(finalizeReturns = false)
+        val eventListener = PlaybackEventListener(
+            playerProvider = { exoPlayer },
+            currentSongIdProvider = { 1L },
+            sink = sink
+        )
+        val first = eventListener.primaryListenerFor(exoPlayer)
+        assertTrue("同一实例重复取应命中缓存", first === eventListener.primaryListenerFor(exoPlayer))
+
+        eventListener.removePrimaryListener(exoPlayer)
+
+        val after = eventListener.primaryListenerFor(exoPlayer)
+        assertFalse("移除后必须创建新监听器，旧条目应已从缓存摘除", first === after)
+    }
+
     /** [PlaybackEventSink] 替身：仅观察关键副作用，其余空实现 */
     private class FakeSink(private val finalizeReturns: Boolean) : PlaybackEventSink {
         var onPlaybackEndedCalled = false

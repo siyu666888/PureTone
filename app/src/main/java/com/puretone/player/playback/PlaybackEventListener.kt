@@ -47,6 +47,21 @@ internal class PlaybackEventListener(
     fun primaryListenerFor(player: ExoPlayer): Player.Listener =
         primaryListeners.getOrPut(player) { createPrimaryListener(player) }
 
+    /**
+     * 摘下 [player] 的主监听器缓存条目（F2）。
+     *
+     * 本类是进程级单例，而 [primaryListeners] 的 value（匿名 listener）通过 `owner` **强引用**
+     * key（ExoPlayer）——WeakHashMap 的弱键语义因此失效，只靠 GC 永远等不到回收。服务反复
+     * 重建会不断换 ExoPlayer 实例，旧条目连同其 Decoder/AudioSink 永久堆积。
+     *
+     * 真正的释放点只有 unbind / bind 替换播放器（旧实例即将 release）：在那里显式移除。
+     * **交叉淡化换主时不要调用**——旧主只是降级为备援，下次淡化换回来仍需复用同一监听器实例
+     * （[PlaybackManager.onFinalize] 的 remove/add 必须配对到同一个对象）。
+     */
+    fun removePrimaryListener(player: ExoPlayer) {
+        primaryListeners.remove(player)
+    }
+
     private fun createPrimaryListener(owner: ExoPlayer): Player.Listener = object : Player.Listener {
 
         /** 事件是否来自「我现在的主播放器」；不是就说明是角色交换前残留的回调 */

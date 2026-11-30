@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import androidx.core.content.FileProvider
 import com.puretone.player.R
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,17 +31,25 @@ object PosterShare {
     private val TS_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")
 
     /** 渲染并写入 [Context.getCacheDir]/posters/，返回文件（IO 线程执行，不阻塞 UI） */
-    suspend fun renderToFile(context: Context, content: PosterContent, theme: PosterTheme): File {
-        val bitmap = withContext(Dispatchers.IO) { PosterRenderer.render(content, theme) }
-        val dir = File(context.cacheDir, POSTER_DIR).apply { mkdirs() }
-        val ts = LocalDateTime.now().format(TS_FMT)
-        val file = File(dir, "puretone_report_${content.data.type.name.lowercase(Locale.US)}_$ts.png")
-        withContext(Dispatchers.IO) {
-            file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    suspend fun renderToFile(
+        context: Context,
+        content: PosterContent,
+        theme: PosterTheme,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    ): File = withContext(ioDispatcher) {
+            // F9：mkdirs/时间戳/文件组装与 compress 一起放进 IO——旧实现只有 render 和
+            // compress 在 IO，目录重建与文件名拼接落在调用方主线程，与注释承诺不符。
+            val bitmap = PosterRenderer.render(content, theme)
+            try {
+                val dir = File(context.cacheDir, POSTER_DIR).apply { mkdirs() }
+                val ts = LocalDateTime.now().format(TS_FMT)
+                val file = File(dir, "puretone_report_${content.data.type.name.lowercase(Locale.US)}_$ts.png")
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                file
+            } finally {
+                bitmap.recycle()
+            }
         }
-        bitmap.recycle()
-        return file
-    }
 
     /** 渲染并经系统分享面板分享 PNG（主线程拉起 chooser） */
     suspend fun share(context: Context, content: PosterContent, theme: PosterTheme) {

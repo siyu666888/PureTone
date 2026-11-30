@@ -42,6 +42,21 @@ class AudioEffectControllerTest {
     }
 
     @Test
+    fun `D4 关闭主开关后设备支持性不被误判为不支持`() {
+        val c = AudioEffectController()
+        c.markEqualizerSupportedForTest()
+        assertTrue("探测成功即应报告支持", c.isAvailable)
+
+        c.setEnabled(false) // 旧实现据此清空 effects 并把可用性判成 UNSUPPORTED
+
+        assertTrue("关主开关只关效果，不改变设备支持事实", c.isAvailable)
+        assertEquals(
+            EffectAvailability.SUPPORTED,
+            c.status.value.availability
+        )
+    }
+
+    @Test
     fun `内置预设均为10段`() {
         AudioEffectController.PRESETS.forEach { (name, bands) ->
             assertEquals("预设 $name 应为 10 段", 10, bands.size)

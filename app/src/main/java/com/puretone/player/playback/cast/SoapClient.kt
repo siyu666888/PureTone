@@ -26,6 +26,8 @@ import java.net.URL
  * [request] 在打开连接**之前**先过一遍 [SoapTargetPolicy]：明显畸形 / 环回 /
  * 非 http(s) 的目标直接返回 `Result(-1, "blocked-target…")`，绝不发包。
  * 合法单播 IPv4 与域名 / IPv6 一律放行，正常路径零行为变化。
+ * **F5**：连接显式关闭 `instanceFollowRedirects`——`HttpURLConnection` 默认跟随重定向，
+ * 会把 SOAP 请求转交给未经过上述策略校验的地址，令四层目标策略只在首跳生效。
  * 诊断不写在本类里——[CastNetworkLog.log] 首行是 `Log.i`，而本类被 JVM 单测
  * 直接调用；改由生产调用侧通过可选 `diagnostic` 回调注入。
  */
@@ -89,8 +91,7 @@ internal object SoapClient {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(url).openConnection() as HttpURLConnection
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
+            configureConnection(connection)
             connection.setRequestProperty("User-Agent", "PureTone/1.0")
             if (payload == null) {
                 connection.requestMethod = "GET"
@@ -108,6 +109,19 @@ internal object SoapClient {
         } finally {
             runCatching { connection?.disconnect() }
         }
+    }
+
+    /**
+     * 连接参数集中配置（F5），抽出来供纯 JVM 单测逐项锁定。
+     *
+     * `instanceFollowRedirects=false` 是安全闸：默认 true 会把 SOAP 请求跟随到
+     * 未过 [SoapTargetPolicy] 校验的地址，令四层策略只在首跳生效。关闭后 3xx
+     * 原样返回给上层按失败处理，重定向目标不发包。
+     */
+    internal fun configureConnection(connection: HttpURLConnection) {
+        connection.connectTimeout = CONNECT_TIMEOUT_MS
+        connection.readTimeout = READ_TIMEOUT_MS
+        connection.instanceFollowRedirects = false
     }
 
     /** 2xx 读 inputStream、其余读 errorStream——SOAP fault 的正文只在后者里 */
@@ -146,7 +160,33 @@ internal object SoapClient {
             "<$tag(?:\\s[^>]*)?>(.*?)</$tag>",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
         )
-        return pattern.find(xml)?.groupValues?.get(1)?.trim()?.ifBlank { null }
+        // F11：先解码实体再 trim/blanks——controlURL 含 & 时 XML 里是 &amp;，
+        // 不解码会把 &amp; 原样拼进 SOAP 目标，请求打到错误地址；friendlyName 同理显示字面量。
+        return pattern.find(xml)?.groupValues?.get(1)?.let(::unescapeXml)?.trim()?.ifBlank { null }
+    }
+
+    /**
+     * XML 文本实体解码（F11），与 [escape] 互为逆操作。
+     *
+     * 顺序有讲究：命名实体必须先于 `&amp;` 解，否则 `&amp;lt;` 会被二次解码成 `<`；
+     * 数字实体 `&#123;` / `&#x1F;` 也一并处理，非法码点原样保留（绝不吞信息）。
+     */
+    internal fun unescapeXml(text: String): String {
+        if ('&' !in text) return text
+        return text
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&gt;", ">")
+            .replace("&lt;", "<")
+            .replace("&amp;", "&")
+            .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
+                runCatching { m.groupValues[1].toInt(16) }.getOrNull()
+                    ?.let { runCatching { Char(it).toString() }.getOrNull() } ?: m.value
+            }
+            .replace(Regex("&#(\\d+);")) { m ->
+                runCatching { m.groupValues[1].toInt() }.getOrNull()
+                    ?.let { runCatching { Char(it).toString() }.getOrNull() } ?: m.value
+            }
     }
 
     /** 压成一行并截断，用于诊断落盘 */

@@ -89,6 +89,28 @@ class CastHttpServerTest {
         assertEquals(416, CastHttpServer.responseStatus(parse("bytes=100-", 100)))
     }
 
+    // F12：416 必须带 Content-Range: bytes * / size（RFC 7233 §4.4），
+    // 否则严格合规的渲染器拿不到资源总长，无法重发合法 Range。
+
+    @Test
+    fun `416响应头带Content-Range总长`() {
+        val header = CastHttpServer.buildTextHeader(
+            416, "Range Not Satisfiable", 21,
+            extraHeaders = "Content-Range: bytes */123456\r\n"
+        )
+        assertTrue(header.startsWith("HTTP/1.1 416 Range Not Satisfiable\r\n"))
+        assertTrue("必须告知渲染器资源总长", "Content-Range: bytes */123456\r\n" in header)
+        assertTrue("Connection 仍须最后收口", header.endsWith("Connection: close\r\n\r\n"))
+    }
+
+    @Test
+    fun `404响应头不带Content-Range判读格式不变`() {
+        val header = CastHttpServer.buildTextHeader(404, "File Not Found", 14)
+        assertTrue(header.startsWith("HTTP/1.1 404 File Not Found\r\n"))
+        assertTrue("404 不得带 Content-Range", "Content-Range" !in header)
+        assertTrue("Content-Length 仍在", "Content-Length: 14\r\n" in header)
+    }
+
     // R7：供流明细必须同时给出「实际写出 / 计划长度 / 起点 / 耗时 / 异常」，
     // 否则「电视一次拉完大块后几十秒没请求」与「写出一半就断了」在诊断里长得一样。
 

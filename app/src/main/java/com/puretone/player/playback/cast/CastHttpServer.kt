@@ -420,7 +420,12 @@ internal class CastHttpServer {
         when (val spec = parseRange(rangeHeader, size)) {
             is RangeSpec.Unsatisfiable -> {
                 logRequest(socket, path, rangeHeader, 416)
-                respondText(socket, 416, "Range Not Satisfiable")
+                // RFC 7233 §4.4：416 MUST 带 Content-Range: bytes * / size，
+                // 否则严格合规的渲染器拿不到资源总长，无法重发合法 Range（F12）。
+                respondText(
+                    socket, 416, "Range Not Satisfiable",
+                    extraHeaders = "Content-Range: bytes */$size\r\n"
+                )
             }
             is RangeSpec.Partial -> {
                 markFetchIfActive(token, method)
@@ -534,12 +539,11 @@ internal class CastHttpServer {
         return CopyResult(written, System.currentTimeMillis() - beganMs, error)
     }
 
-    private fun respondText(socket: Socket, code: Int, text: String) {
+    private fun respondText(socket: Socket, code: Int, text: String, extraHeaders: String = "") {
         runCatching {
             val body = text.toByteArray(Charsets.UTF_8)
             val out = socket.getOutputStream()
-            out.write(("HTTP/1.1 $code $text\r\nContent-Type: text/plain; charset=utf-8\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.ISO_8859_1))
+            out.write(buildTextHeader(code, text, body.size, extraHeaders).toByteArray(Charsets.ISO_8859_1))
             out.write(body)
             out.flush()
         }
@@ -637,6 +641,24 @@ internal class CastHttpServer {
             }
             append("Connection: close\r\n\r\n")
         }
+
+        /**
+         * 构造文本响应头（纯函数，供单测逐字锁定，F12）。
+         *
+         * 416 按 RFC 7233 §4.4 必须携带 `Content-Range: bytes * / size`，通过
+         * [extraHeaders] 注入；404 等其余状态传空串，`http-fetch … status=404` 的
+         * 判读格式一字不变。抽出来是为了不启 socket 就能锁协议头。
+         */
+        fun buildTextHeader(
+            code: Int,
+            text: String,
+            bodyLength: Int,
+            extraHeaders: String = ""
+        ): String = "HTTP/1.1 $code $text\r\n" +
+            "Content-Type: text/plain; charset=utf-8\r\n" +
+            "Content-Length: $bodyLength\r\n" +
+            extraHeaders +
+            "Connection: close\r\n\r\n"
 
         /**
          * `skip()` 没跳到 Range 起点时的失败原因（纯函数，供单测锁定）。

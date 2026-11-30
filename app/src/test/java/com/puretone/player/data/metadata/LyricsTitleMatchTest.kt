@@ -46,6 +46,16 @@ class LyricsTitleMatchTest {
     }
 
     @Test
+    fun `D5 全角拉丁数字经NFKC折成半角后匹配`() {
+        assertEquals("abc", LyricsTitleMatch.normalize("ＡＢＣ"))
+        assertEquals("123", LyricsTitleMatch.normalize("１２３"))
+        assertEquals(
+            LyricsTitleMatch.SCORE_EXACT,
+            LyricsTitleMatch.score("ＡＢＣ", "abc")
+        )
+    }
+
+    @Test
     fun `同曲变体按包含判定为可接受`() {
         // Live 版 / 伴奏 /  remaster 这类同曲变体必须放行
         assertTrue(LyricsTitleMatch.isAcceptable("晴天 (Live)", "晴天"))

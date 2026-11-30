@@ -14,6 +14,7 @@ import com.puretone.player.playback.cast.CastResult
 import com.puretone.player.playback.cast.CastResumePolicy
 import com.puretone.player.playback.cast.CastState
 import com.puretone.player.playback.cast.DlnaCastManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -357,6 +358,8 @@ internal class CastSessionController(
         CastNetworkLog.log("cast-fallback reason=$reason")
         try {
             dlnaCast.stopCast()
+        } catch (ce: CancellationException) {
+            throw ce // F7：scope 取消不能吞——否则取消后仍 uiState.update + play()，掩盖取消语义
         } catch (e: Exception) {
             Log.w(TAG, "stopCast during fallback failed", e)
         }

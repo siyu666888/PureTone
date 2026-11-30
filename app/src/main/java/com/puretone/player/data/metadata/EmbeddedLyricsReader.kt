@@ -75,15 +75,11 @@ class EmbeddedLyricsReader @Inject constructor() {
                 ((head[8].toInt() and 0xFF) shl 8) or (head[9].toInt() and 0xFF)
         }
         if (frameSize <= 0 || sizeBytes !in 0..0xFF) return null
+        // D2：损坏 MP3 可把帧长声明到接近 syncsafe 上限（约 256MB），旧实现按声明值
+        // 直接分配 ByteArray → OOM / LMK 杀进程。USLT 歌词帧只有几 KB，512KB 足够。
+        if (!frameSizeAllowed(frameSize)) return null
 
-        val frameRegion = if (10 + frameSize <= read) {
-            head.copyOfRange(10, 10 + frameSize)
-        } else {
-            val rest = ByteArray(frameSize - (read - 10).coerceAtLeast(0))
-            val n = input.read(rest)
-            if (n <= 0) return null
-            head.copyOfRange(10, read) + rest.copyOf(n)
-        }
+        val frameRegion = readFrameRegion(head, read, input, frameSize) ?: return null
 
         var offset = 0
         // 帧头长度：v2.2 = 3 字节 ID + 3 字节大小（无 flags）；
@@ -116,6 +112,28 @@ class EmbeddedLyricsReader @Inject constructor() {
             offset = dataStart + size
         }
         return null
+    }
+
+    /**
+     * 取帧区字节：已在 head 内直接切片；超出部分从流中补齐。
+     * D2：把短读循环与空流判定收在这里，避免 parseId3 的认知复杂度越线。
+     */
+    private fun readFrameRegion(
+        head: ByteArray,
+        read: Int,
+        input: java.io.InputStream,
+        frameSize: Int
+    ): ByteArray? {
+        if (10 + frameSize <= read) return head.copyOfRange(10, 10 + frameSize)
+        val rest = ByteArray(frameSize - (read - 10).coerceAtLeast(0))
+        var off = 0
+        while (off < rest.size) {
+            val n = input.read(rest, off, rest.size - off)
+            if (n < 0) break
+            off += n
+        }
+        if (off == 0) return null
+        return head.copyOfRange(10, read) + rest.copyOf(off)
     }
 
     /** USLT：编码(1) + 语言(3) + 内容描述(0 结尾) + 歌词文本 */
@@ -205,5 +223,13 @@ class EmbeddedLyricsReader @Inject constructor() {
     companion object {
         /** 读取上限：ID3 头 + 帧区前若干字节，足以覆盖绝大多数 USLT 帧 */
         private const val MAX_HEADER_BYTES = 512 * 1024
+
+        /**
+         * 声明帧长是否允许分配（D2，纯函数供单测锁定）。
+         * 必须严格小于读取上限（还要留 10 字节给 ID3 头），否则损坏文件声明
+         * 接近 syncsafe 上限的帧长会让一次 ByteArray 分配吃掉数百 MB。
+         */
+        internal fun frameSizeAllowed(frameSize: Int): Boolean =
+            frameSize > 0 && frameSize <= MAX_HEADER_BYTES - 10
     }
 }

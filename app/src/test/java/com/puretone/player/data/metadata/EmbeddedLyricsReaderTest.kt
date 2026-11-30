@@ -1,6 +1,7 @@
 package com.puretone.player.data.metadata
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -20,6 +21,27 @@ class EmbeddedLyricsReaderTest {
     val temp = TemporaryFolder()
 
     private val reader = EmbeddedLyricsReader()
+
+    @Test
+    fun `D2 声明接近syncsafe上限的帧长被拒绝分配`() {
+        // 损坏 MP3 头可声明 0x0FFFFFFF（约 256MB）而实际只有几十字节；
+        // 旧实现按声明值分配巨型 ByteArray，触发 OOM/LMK。
+        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(0x0FFF_FFFF))
+        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(512 * 1024))
+        assertTrue(EmbeddedLyricsReader.frameSizeAllowed(8 * 1024))
+        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(0))
+
+        val file = temp.newFile("oversize.mp3")
+        val header = ByteArray(10)
+        header[0] = 'I'.code.toByte()
+        header[1] = 'D'.code.toByte()
+        header[2] = '3'.code.toByte()
+        header[3] = 4 // v2.4：帧长按 syncsafe 解析
+        for (i in 6..9) header[i] = 0x7F.toByte() // syncsafe 上限
+        file.writeBytes(header + ByteArray(16))
+
+        assertNull(reader.read(file.absolutePath))
+    }
 
     @Test
     fun `解析 v2_3 的 USLT 帧`() {
