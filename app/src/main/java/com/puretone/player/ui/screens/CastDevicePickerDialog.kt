@@ -43,6 +43,7 @@ import com.puretone.player.playback.cast.CastDevice
 import com.puretone.player.playback.cast.CastNetworkLog
 import com.puretone.player.ui.PlayerViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -92,8 +93,15 @@ fun CastDevicePickerDialog(
         )
     }
 
+    // F8：串行化搜索。旧实现每次 launch 新协程且不持有 Job，弱网下连点「重新搜索」
+    // 会让两轮 ~5s 发现交错：先完成者提前清 loading 并写 devices，列表被旧结果短暂回填。
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var searchSeq by remember { mutableStateOf(0) }
+
     fun doSearch() {
-        scope.launch {
+        searchJob?.cancel()
+        val seq = ++searchSeq
+        searchJob = scope.launch {
             loading = true
             error = null
             try {
@@ -105,7 +113,9 @@ fun CastDevicePickerDialog(
             } catch (e: Exception) {
                 error = e.message ?: e.javaClass.simpleName
             } finally {
-                loading = false
+                // cancel() 后旧协程的 finally 可能晚于新协程设置 loading=true 才执行；
+                // 只有最后一轮才有权清 loading，否则转圈会提前消失。
+                if (shouldClearSearchLoading(seq, searchSeq)) loading = false
             }
         }
     }
@@ -284,3 +294,6 @@ private fun subtitle(address: String, lastUsedAt: Long?): String {
     ).toString()
     return "$address · " + stringResource(R.string.pt_player_039, relative)
 }
+
+/** F8：只有最后一轮搜索有权清 loading，旧轮 finally 迟到不得抹掉新轮的转圈 */
+internal fun shouldClearSearchLoading(seq: Int, currentSeq: Int): Boolean = seq == currentSeq

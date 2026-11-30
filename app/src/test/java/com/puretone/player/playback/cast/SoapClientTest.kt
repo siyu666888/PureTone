@@ -1,8 +1,11 @@
 package com.puretone.player.playback.cast
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * [SoapClient.readLimited] 单测（P1-3）。
@@ -48,6 +51,45 @@ class SoapClientTest {
         // 7 字节 = 两个完整汉字(6) + 第三个汉字的第一个字节，末尾应被替换为 U+FFFD
         assertTrue(result.isNotEmpty())
         assertTrue(result.startsWith("晴天"))
+    }
+
+    // --- F5：默认跟随重定向会绕过 SoapTargetPolicy 的首跳校验 ---
+
+    @Test
+    fun `连接显式禁止跟随重定向`() {
+        // openConnection 只建对象不发包，纯 JVM 可锁定配置
+        val connection = URL("http://example.com:80/ctrl").openConnection() as HttpURLConnection
+
+        SoapClient.configureConnection(connection)
+
+        assertFalse("必须关闭重定向，否则 3xx 目标未过策略校验", connection.instanceFollowRedirects)
+        assertEquals(3_000, connection.connectTimeout)
+        assertEquals(6_000, connection.readTimeout)
+    }
+
+    // --- F11：接收侧实体解码，与 escape() 对称 ---
+
+    @Test
+    fun `xmlValue解码controlURL中的实体`() {
+        val xml = "<root><controlURL>/ctrl?id=1&amp;sid=2</controlURL></root>"
+        assertEquals("/ctrl?id=1&sid=2", SoapClient.xmlValue(xml, "controlURL"))
+    }
+
+    @Test
+    fun `实体解码先命名后amp避免二次解码`() {
+        // &amp;lt; 正确结果是字面量 "&lt;"，不是 "<"
+        assertEquals("&lt;", SoapClient.unescapeXml("&amp;lt;"))
+        assertEquals(
+            listOf('\'', '"', '>', '<', '&').joinToString(""),
+            SoapClient.unescapeXml("&apos;&quot;&gt;&lt;&amp;")
+        )
+    }
+
+    @Test
+    fun `数字实体解码且非法码点原样保留`() {
+        assertEquals("A", SoapClient.unescapeXml("&#65;"))
+        assertEquals("B", SoapClient.unescapeXml("&#x42;"))
+        assertEquals("&#99999999;", SoapClient.unescapeXml("&#99999999;"))
     }
 
     // --- P2-3 第三处：目标校验必须发生在 openConnection() 之前 ---

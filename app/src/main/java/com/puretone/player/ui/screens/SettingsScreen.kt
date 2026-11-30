@@ -320,7 +320,8 @@ fun SettingsScreen(
                     SettingsSegmentRow(
                         label = stringResource(R.string.pt_settings_041),
                         options = rgModeLabels,
-                        selectedIndex = rgModes.indexOf(s.replayGainMode).coerceAtLeast(0),
+                        // F6：与倍速行同口径——异常/旧值透传 -1，不高亮成「按曲目」
+                        selectedIndex = replayGainModeIndex(rgModes, s.replayGainMode),
                         onSelect = { vm.setReplayGainMode(rgModes[it]) }
                     )
                     // preamp：在 RG 增益之上叠加的手调补偿（dB，范围 -12 ~ +12）
@@ -425,3 +426,6 @@ fun SettingsScreen(
         )
     }
 }
+
+/** F6：异常/旧值返回 -1 表示无选中，绝不高亮成第一项 */
+internal fun replayGainModeIndex(modes: List<String>, current: String): Int = modes.indexOf(current)

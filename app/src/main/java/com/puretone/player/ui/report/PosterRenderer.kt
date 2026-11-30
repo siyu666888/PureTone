@@ -275,7 +275,10 @@ object PosterRenderer {
         val innerW = CONTENT_W - 2 * pad
         c.drawText(content.trendTitle, innerX.toFloat(), (y + pad + 30).toFloat(), paint(34f, p.brand, bold = true))
         val barTop = y + pad + 60f
-        val plotH = (cardH - pad - 60f - 40f).coerceAtLeast(40f)
+        // F3：X 轴标签基线从卡片底反推，压缩触底时同步缩短 plotH。
+        // 原实现 baseY+28 在 trendH=160 时会画到 y+164 > 卡片底 y+160，标签落在背景上。
+        val labelY = cardLabelBaseline(y, cardH)
+        val plotH = safeTrendPlotHeight(cardH, pad, barTop, labelY)
         val baseY = barTop + plotH
         if (buckets.all { it.listenMs == 0L }) {
             c.drawText("暂无数据", innerX.toFloat(), (barTop + 60).toFloat(), paint(26f, p.ink3))
@@ -292,7 +295,7 @@ object PosterRenderer {
         buckets.forEachIndexed { i, b ->
             val cx = innerX + step * i + step / 2f
             val labelP = Paint(lp).apply { textAlign = Paint.Align.CENTER }
-            c.drawText(b.label, cx.toFloat(), baseY + 28f, labelP)
+            c.drawText(b.label, cx.toFloat(), labelY, labelP)
         }
         return y + cardH
     }
@@ -399,7 +402,10 @@ object PosterRenderer {
             c.drawText(content.timePeakText, (W - MARGIN_X - 36).toFloat(), (y + 54).toFloat(), pp)
         }
         val barY = y + 88f
-        val barH = 40f
+        // F3：同趋势卡，timeH 压到 150 时标签基线 y+158 会越出卡片底 y+150。
+        // 标签从卡底反推，柱高随之收缩（正常 timeH=200 时仍是 40f，视觉不变）。
+        val timeLabelY = cardLabelBaseline(y, cardH)
+        val barH = safeTimeBarHeight(cardH, barY, timeLabelY)
         var cx = innerX
         val totalW = CONTENT_W - 72f
         content.timeSegments.forEach { seg ->
@@ -422,7 +428,7 @@ object PosterRenderer {
         val labelP = paint(22f, p.ink3).apply { textAlign = Paint.Align.CENTER }
         val step = totalW / content.timeSegments.size.coerceAtLeast(1)
         content.timeSegments.forEachIndexed { i, seg ->
-            c.drawText(seg.label, innerX + step * i + step / 2, barY + barH + 30f, labelP)
+            c.drawText(seg.label, innerX + step * i + step / 2, timeLabelY, labelP)
         }
         return y + cardH
     }
@@ -510,7 +516,10 @@ object PosterRenderer {
             c.drawText("—", innerX.toFloat(), (y + titleH + 40).toFloat(), paint(24f, p.ink3))
         } else {
             lines.forEachIndexed { i, line ->
-                c.drawText(line, innerX.toFloat(), (y + titleH + 36 + i * lineH).toFloat(), paint(28f, p.ink))
+                // F4：艺术家名来自用户曲库（可任意长），不截断会从 innerX 画过 W-MARGIN_X
+                // 被画幅裁掉；屏幕端 Text 自动换行，形成「屏幕正常、分享图缺字」。
+                val safe = ellipsize(paint(28f, p.ink), line, (CONTENT_W - 72).toFloat())
+                c.drawText(safe, innerX.toFloat(), (y + titleH + 36 + i * lineH).toFloat(), paint(28f, p.ink))
             }
         }
         return y + cardH
@@ -544,10 +553,32 @@ object PosterRenderer {
         return (a shl 24) or (argb and 0x00FFFFFF)
     }
 
-    private fun ellipsize(p: Paint, text: String, maxW: Float): String {
-        if (p.measureText(text) <= maxW) return text
+    /** F3：X 轴标签基线从卡片底反推，保证任何压缩档位都不越出卡片 */
+    internal fun cardLabelBaseline(cardY: Int, cardH: Int): Float = cardY + cardH - 12f
+
+    /** F3：趋势卡柱高——正常档位不变，触底时收缩给标签让位 */
+    internal fun safeTrendPlotHeight(cardH: Int, pad: Int, barTop: Float, labelY: Float): Float =
+        minOf(
+            (cardH - pad - 60f - 40f).coerceAtLeast(40f),
+            (labelY - 28f - barTop).coerceAtLeast(24f)
+        )
+
+    /** F3：时段卡柱高——正常 timeH=200 仍是 40f，压缩到 150 时收缩到 24f */
+    internal fun safeTimeBarHeight(cardH: Int, barY: Float, labelY: Float): Float =
+        minOf(40f, (labelY - 28f - barY).coerceAtLeast(24f))
+
+    internal fun ellipsize(p: Paint, text: String, maxW: Float): String =
+        ellipsizeByWidth(text, maxW) { p.measureText(it) }
+
+    /** F4：省略号核心纯函数，[measure] 由调用方注入，避免测试依赖 Robolectric 的 Paint 文本测量 */
+    internal fun ellipsizeByWidth(
+        text: String,
+        maxW: Float,
+        measure: (String) -> Float
+    ): String {
+        if (measure(text) <= maxW) return text
         var s = text
-        while (s.isNotEmpty() && p.measureText("$s…") > maxW) s = s.dropLast(1)
+        while (s.isNotEmpty() && measure("$s…") > maxW) s = s.dropLast(1)
         return "$s…"
     }
 

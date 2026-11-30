@@ -3,6 +3,8 @@ package com.puretone.player.domain.usecase
 import com.puretone.player.data.metadata.SongMetadataProvider
 import com.puretone.player.data.repository.MusicRepository
 import com.puretone.player.domain.metadata.NetworkMetadataGate
+import com.puretone.player.domain.metadata.buildSearchTerm
+import com.puretone.player.domain.metadata.isLikelyMatch
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 
@@ -34,11 +36,14 @@ class BackfillCoversUseCase @Inject constructor(
         var done = 0
         missing.forEachIndexed { i, song ->
             onProgress(i, missing.size)
-            val term = "${song.artist} ${song.title}".trim()
+            // D1：复用 domain 的搜索词与低置信闸门——旧实现直接拼 "未知艺术家 晴天"，
+            // 首个候选常是同名翻唱，写错封面且无撤销入口（同项目 autoFill 早有此保护）。
+            val term = buildSearchTerm(song.artist, song.title)
             val candidate = runCatching { provider.search(term, 1).firstOrNull() }.getOrNull()
-            if (candidate?.artworkUrl != null) {
+            val artworkUrl = candidate?.artworkUrl
+            if (isCoverCandidateAcceptable(song.title, candidate?.title, artworkUrl)) {
                 // P2-8：仅当确实写入了封面才计入成功，避免写库失败也被算成成功
-                if (runCatching { repo.updateCover(song.id, candidate.artworkUrl) }.isSuccess) {
+                if (runCatching { repo.updateCover(song.id, artworkUrl) }.isSuccess) {
                     done++
                 }
             }
@@ -50,3 +55,16 @@ class BackfillCoversUseCase @Inject constructor(
         return Triple(done, missing.size, remaining)
     }
 }
+
+/**
+ * 封面候选是否可信到可以写入曲库（D1，纯函数供单测锁定）。
+ *
+ * 只验标题相似度还不够——必须同时有实际 artworkUrl，避免「候选匹配但无封面」
+ * 也被算作补全成功。
+ */
+internal fun isCoverCandidateAcceptable(
+    queryTitle: String,
+    candidateTitle: String?,
+    artworkUrl: String?
+): Boolean = artworkUrl != null && candidateTitle != null &&
+    isLikelyMatch(queryTitle, candidateTitle)

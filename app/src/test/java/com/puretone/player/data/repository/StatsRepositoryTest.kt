@@ -41,7 +41,7 @@ class StatsRepositoryTest {
         db = Room.inMemoryDatabaseBuilder(context, PureToneDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = StatsRepository(db.statsDao(), db.playHistoryDao(), db.songDao())
+        repo = StatsRepository(db.statsDao(), db.playHistoryDao(), db.songDao(), db)
     }
 
     @After
@@ -113,6 +113,18 @@ class StatsRepositoryTest {
         assertEquals(0L, song?.lastPlayedAt)
         // 曲库本身不受影响
         assertEquals("a.mp3", song?.title)
+    }
+
+    @Test
+    fun `D3 清历史的两表写入处于同一事务`() = runTest {
+        var inTransaction = false
+        repo.transactionProbe = {
+            inTransaction = db.openHelper.writableDatabase.inTransaction()
+        }
+
+        repo.clearHistory()
+
+        assertTrue("两步清理必须同事务，避免只清一半留下隐私数据", inTransaction)
     }
 
     /**

@@ -36,8 +36,8 @@ class PlaybackServiceLauncher @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** 后台启动兜底临时持有的 MediaController（见 [startByBinding]） */
-    private var bootstrapController: MediaController? = null
+    /** 兜底 controller 的交接槽：bind 与异步回调谁先到都能正确释放（F10） */
+    private val bootstrapSlot = BootstrapControllerSlot<MediaController>()
 
     /**
      * 确保播放服务已启动（冷启动兜底）。
@@ -65,8 +65,11 @@ class PlaybackServiceLauncher @Inject constructor(
      * 尚未持有播放内容时可能被系统回收，用户会看到「点一下就没了」。
      */
     fun onServiceBound() {
-        val controller = bootstrapController ?: return
-        bootstrapController = null
+        bootstrapSlot.onBound()?.let { scheduleRelease(it) }
+    }
+
+    /** 延时 3s 释放兜底 controller（窗口理由见 [onServiceBound] KDoc） */
+    private fun scheduleRelease(controller: MediaController) {
         scope.launch {
             delay(3_000L)
             runCatching { controller.release() }
@@ -95,7 +98,11 @@ class PlaybackServiceLauncher @Inject constructor(
             future.addListener(
                 {
                     runCatching { future.get() }
-                        .onSuccess { bootstrapController = it }
+                        .onSuccess { controller ->
+                            // F10：若服务已先 bind 完成（onServiceBound 读过空槽返回），
+                            // 此刻才拿到的 controller 已无人会来取，必须自行延时释放。
+                            if (bootstrapSlot.onReady(controller)) scheduleRelease(controller)
+                        }
                         .onFailure { Log.w(TAG, "bind MediaSessionService failed", it) }
                 },
                 MoreExecutors.directExecutor()
@@ -105,5 +112,39 @@ class PlaybackServiceLauncher @Inject constructor(
 
     private companion object {
         const val TAG = "PlaybackServiceLauncher"
+    }
+}
+
+/**
+ * 兜底 controller 的交接槽（F10）。
+ *
+ * 两个事件可能以任意顺序到达：[onBound]（服务 bind 完成，主线程）与 [onReady]
+ * （`buildAsync` 回调，任意线程）。旧实现用一个可空字段：回调晚于 bind 时字段被赋上
+ * controller，但 `onServiceBound` 早已读过 null 返回，这个 controller 永久泄漏。
+ *
+ * 这里把「服务是否已 bind」与「controller 是否已就绪」合成一把锁下的复合状态，
+ * 由晚到的一方负责释放——[onReady] 返回 true 表示服务已 bind、调用方须自行释放；
+ * [onBound] 返回非 null 表示 controller 已就绪、由 bind 方释放。泛型化是为了纯 JVM 单测
+ * 能直接锁两种交错顺序，无需构造 [MediaController]。
+ */
+internal class BootstrapControllerSlot<T> {
+    private val lock = Any()
+    private var bound = false
+    private var pending: T? = null
+
+    /** 服务已 bind：返回此刻已就绪、应由本方释放的 controller（null = 回调还没到） */
+    fun onBound(): T? = synchronized(lock) {
+        bound = true
+        val ready = pending
+        pending = null
+        ready
+    }
+
+    /** 异步回调拿到 controller：返回 true 表示服务已 bind，调用方必须自行释放 */
+    fun onReady(value: T): Boolean = synchronized(lock) {
+        if (bound) true else {
+            pending = value
+            false
+        }
     }
 }

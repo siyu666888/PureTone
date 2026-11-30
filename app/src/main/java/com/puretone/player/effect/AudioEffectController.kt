@@ -107,9 +107,24 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
     private val _status = MutableStateFlow(EffectStatus())
     val status: StateFlow<EffectStatus> = _status.asStateFlow()
 
-    /** 当前是否可用（任意一个已挂接会话创建出 Equalizer 即视为设备支持） */
+    /**
+     * 设备是否支持 Equalizer（D4）。
+     *
+     * 与「主开关是否开启」解耦：关闭开关会 releaseEffects 清空 effects，若仍用
+     * `effects.values.any { it.equalizer != null }` 判定，支持音效的手机关掉开关后
+     * 会被误报成「设备不支持」。这里只记录探测到的事实，不随开关翻转。
+     */
+    private var deviceSupportsEqualizer: Boolean = false
+
+    /** 当前是否可用（曾成功创建出 Equalizer 即视为设备支持，与开关状态无关） */
     val isAvailable: Boolean
-        get() = effects.values.any { it.equalizer != null }
+        get() = deviceSupportsEqualizer
+
+    /** 仅供单测注入探测结果：生产路径只在 ensureEffects 成功创建 Equalizer 时置位 */
+    internal fun markEqualizerSupportedForTest() {
+        deviceSupportsEqualizer = true
+        refreshStatus()
+    }
 
     /**
      * 挂接到某个播放器音频会话。
@@ -136,7 +151,9 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
         val holder = effects.getOrPut(sessionId) { EffectsHolder() }
         if (holder.equalizer == null) {
             holder.equalizer = runCatching { Equalizer(0, sessionId) }.getOrNull().also {
-                if (it == null) Log.w(TAG, "Equalizer($sessionId) unsupported on this device")
+                // D4：一旦创建成功就记下「设备支持」这一事实，关开关释放实例后仍保留。
+                if (it != null) deviceSupportsEqualizer = true
+                else Log.w(TAG, "Equalizer($sessionId) unsupported on this device")
             }
         }
         if (holder.bassBoost == null) {

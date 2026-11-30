@@ -7,6 +7,8 @@ import com.puretone.player.data.local.dao.PlayHistoryDao
 import com.puretone.player.data.local.dao.SongDao
 import com.puretone.player.data.local.dao.StatsDao
 import com.puretone.player.data.local.dao.TopSongRow
+import androidx.room.withTransaction
+import com.puretone.player.data.local.PureToneDatabase
 import com.puretone.player.domain.report.PeriodType
 import com.puretone.player.domain.report.ReportData
 import com.puretone.player.domain.report.ReportPeriod
@@ -30,8 +32,12 @@ import javax.inject.Singleton
 class StatsRepository @Inject constructor(
     private val statsDao: StatsDao,
     private val playHistoryDao: PlayHistoryDao,
-    private val songDao: SongDao
+    private val songDao: SongDao,
+    private val db: PureToneDatabase
 ) {
+    /** D3：仅供单测确认两步写入确实处于同一事务；生产路径不注入 */
+    internal var transactionProbe: (() -> Unit)? = null
+
     // ---------- 听歌统计（只读聚合） ----------
 
     fun observeTotalPlays(): Flow<Long> = statsDao.observeTotalPlays()
@@ -107,7 +113,12 @@ class StatsRepository @Inject constructor(
      * 曲库、收藏、歌单内容均不动。
      */
     suspend fun clearHistory() {
-        playHistoryDao.clear()
-        songDao.resetPlayStats()
+        // D3：两步必须同事务。中途被杀/DB 锁失败只清历史却留下 play_count/last_played_at，
+        // 榜单与「我的最爱」继续显示用户声称已删除的数据（本方法 KDoc 警告的隐私漏洞）。
+        db.withTransaction {
+            transactionProbe?.invoke()
+            playHistoryDao.clear()
+            songDao.resetPlayStats()
+        }
     }
 }

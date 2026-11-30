@@ -78,6 +78,39 @@ class PosterRendererTest {
     }
 
     @Test
+    fun `F3 压缩触底时趋势卡与时段卡标签仍在卡片内`() {
+        // trendH=160 / timeH=150 是 A1 极端月报的压缩下限；旧实现标签基线
+        // baseY+28 分别画到 y+164 / y+158，越出卡片底被画在背景上。
+        val trendLabelY = PosterRenderer.cardLabelBaseline(100, 160)
+        assertTrue("趋势卡标签不得越出卡片底", trendLabelY <= 100f + 160f)
+        val barTop = 100 + 36 + 60f
+        val plotH = PosterRenderer.safeTrendPlotHeight(160, 36, barTop, trendLabelY)
+        assertTrue("趋势卡柱底与标签上沿须留间隙", barTop + plotH + 18f <= trendLabelY)
+
+        val timeLabelY = PosterRenderer.cardLabelBaseline(200, 150)
+        assertTrue("时段卡标签不得越出卡片底", timeLabelY <= 200f + 150f)
+        val barY = 200 + 88f
+        val barH = PosterRenderer.safeTimeBarHeight(150, barY, timeLabelY)
+        assertTrue("时段卡柱底与标签上沿须留间隙", barY + barH + 18f <= timeLabelY)
+    }
+
+    @Test
+    fun `F3 未压缩档位柱高保持原值不漂移`() {
+        val labelY = PosterRenderer.cardLabelBaseline(100, 200)
+        val barTop = 100 + 36 + 60f
+        assertEquals(64f, PosterRenderer.safeTrendPlotHeight(200, 36, barTop, labelY), 0.01f)
+        assertEquals(40f, PosterRenderer.safeTimeBarHeight(200, 100 + 88f, labelY), 0.01f)
+    }
+
+    @Test
+    fun `F4 长艺术家名被省略号截断而非溢出画幅`() {
+        val longLine = "我最喜欢的艺术家名字特别长".repeat(20)
+        val safe = PosterRenderer.ellipsizeByWidth(longLine, 800f, charMeasure)
+        assertTrue("超宽文本必须省略号截断", safe.endsWith("…"))
+        assertTrue("截断后宽度必须落在画幅内", charMeasure(safe) <= 800f)
+    }
+
+    @Test
     fun `V2 周报内容含时段条与金句但无日历热力`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val content = ReportFormat.toPosterContent(context, buildData())
