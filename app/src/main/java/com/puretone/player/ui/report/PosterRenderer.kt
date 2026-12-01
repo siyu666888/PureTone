@@ -578,7 +578,12 @@ object PosterRenderer {
     ): String {
         if (measure(text) <= maxW) return text
         var s = text
-        while (s.isNotEmpty() && measure("$s…") > maxW) s = s.dropLast(1)
+        while (s.isNotEmpty() && measure("$s…") > maxW) {
+            s = s.dropLast(1)
+            // E11：emoji（surrogate pair，两个 Char）不能拆半——删到末位是高代理时
+            // 说明把一个增补平面字符切掉了一半，海报会出现孤立代理（豆腐/乱码），再删一位
+            if (s.isNotEmpty() && Character.isHighSurrogate(s.last())) s = s.dropLast(1)
+        }
         return "$s…"
     }
 

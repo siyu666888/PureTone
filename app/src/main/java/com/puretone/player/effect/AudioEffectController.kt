@@ -116,13 +116,22 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
      */
     private var deviceSupportsEqualizer: Boolean = false
 
+    /**
+     * E4：探测成功时一并 latch 的设备频段数快照。
+     * 旧实现 refreshStatus 实时读 `bandCount()`（活实例），关主开关 releaseEffects
+     * 清空后发出 `SUPPORTED + deviceBandCount=0`，UI 因 `0 !in 1 until 10` 落入
+     * 「音效已生效」提示，与关闭状态自相矛盾。快照与支持位同生命周期，语义一致。
+     */
+    private var deviceBandCountSnapshot: Int = 0
+
     /** 当前是否可用（曾成功创建出 Equalizer 即视为设备支持，与开关状态无关） */
     val isAvailable: Boolean
         get() = deviceSupportsEqualizer
 
     /** 仅供单测注入探测结果：生产路径只在 ensureEffects 成功创建 Equalizer 时置位 */
-    internal fun markEqualizerSupportedForTest() {
+    internal fun markEqualizerSupportedForTest(bandCount: Int = CENTER_FREQS.size) {
         deviceSupportsEqualizer = true
+        deviceBandCountSnapshot = bandCount
         refreshStatus()
     }
 
@@ -152,8 +161,16 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
         if (holder.equalizer == null) {
             holder.equalizer = runCatching { Equalizer(0, sessionId) }.getOrNull().also {
                 // D4：一旦创建成功就记下「设备支持」这一事实，关开关释放实例后仍保留。
-                if (it != null) deviceSupportsEqualizer = true
-                else Log.w(TAG, "Equalizer($sessionId) unsupported on this device")
+                if (it != null) {
+                    deviceSupportsEqualizer = true
+                    // E4：频段数与支持位同步 latch——关开关（effects 清空）后
+                    // status 仍是 SUPPORTED+真实段数，不再出现 SUPPORTED+0 的矛盾态。
+                    runCatching { it.numberOfBands.toInt() }.getOrNull()
+                        ?.takeIf { bands -> bands > 0 }
+                        ?.let { bands -> deviceBandCountSnapshot = bands }
+                } else {
+                    Log.w(TAG, "Equalizer($sessionId) unsupported on this device")
+                }
             }
         }
         if (holder.bassBoost == null) {
@@ -182,7 +199,10 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
     fun detach() {
         effects.keys.toList().forEach { releaseEffects(it) }
         attachedSessions.clear()
-        _status.value = EffectStatus()
+        // E4：口径统一——设备支持性与频段数是 latched 事实，detach 只摘会话不清事实。
+        // releaseEffects 内的 refreshStatus 已写入 SUPPORTED+快照（与 isAvailable 一致），
+        // 旧实现再覆盖成 UNKNOWN+0 会与 isAvailable=true 两口径矛盾，故不再覆盖。
+        // 从未挂接过会话时保持初始 UNKNOWN（「未探测」语义），与旧实现一致。
     }
 
     @Synchronized
@@ -223,11 +243,6 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
         virtualizerStrength = strength.coerceIn(MIN_STRENGTH, MAX_STRENGTH)
         applyVirtualizer()
     }
-
-    /** 设备支持的频段数（0 表示不可用） */
-    fun bandCount(): Int = effects.values.firstNotNullOfOrNull { eq ->
-        runCatching { eq.equalizer?.numberOfBands?.toInt() ?: 0 }.getOrDefault(0).takeIf { it > 0 }
-    } ?: 0
 
     /** 当前 10 段增益（dB 的 100 倍，mB） */
     fun currentBandLevels(): List<Int> = bandLevels.toList()
@@ -335,7 +350,8 @@ class AudioEffectController @Inject constructor() : AudioEffectPort {
     private fun refreshStatus() {
         _status.value = EffectStatus(
             availability = if (isAvailable) EffectAvailability.SUPPORTED else EffectAvailability.UNSUPPORTED,
-            deviceBandCount = bandCount()
+            // E4：读 latched 快照而非活实例——关开关后段数不归零（见字段注释）
+            deviceBandCount = deviceBandCountSnapshot
         )
     }
 }

@@ -92,6 +92,32 @@ class SoapClientTest {
         assertEquals("&#99999999;", SoapClient.unescapeXml("&#99999999;"))
     }
 
+    @Test
+    fun `E7 amp包裹的数字实体不二次解码`() {
+        // &amp;#65; 的字面值是 "&#65;"——旧实现串联 replace 把数字实体排在 &amp; 之后，
+        // 会先解出 &#65; 再被数字实体正则二次解码成 "A"
+        assertEquals("&#65;", SoapClient.unescapeXml("&amp;#65;"))
+        assertEquals("&#x41;", SoapClient.unescapeXml("&amp;#x41;"))
+        // 同理：&#x26; 恰好解出一个 &，产出字符不得被重新解释
+        assertEquals("&lt;", SoapClient.unescapeXml("&#x26;lt;"))
+    }
+
+    @Test
+    fun `E7 增补平面 emoji 与非法码点`() {
+        assertEquals("\uD83D\uDE00", SoapClient.unescapeXml("&#128512;"))
+        assertEquals("\uD83D\uDE00", SoapClient.unescapeXml("&#x1F600;"))
+        // 码点 0 与代理区不产出 NUL / 孤立代理，原样保留
+        assertEquals("&#0;", SoapClient.unescapeXml("&#0;"))
+        assertEquals("&#xD800;", SoapClient.unescapeXml("&#xD800;"))
+    }
+
+    @Test
+    fun `E7 十六进制大写X前缀与无分号长体按字面保留`() {
+        assertEquals("B", SoapClient.unescapeXml("&#X42;"))
+        // 无分号结尾的 & 不得吞掉后续字符
+        assertEquals("&amp", SoapClient.unescapeXml("&amp"))
+    }
+
     // --- P2-3 第三处：目标校验必须发生在 openConnection() 之前 ---
 
     @Test

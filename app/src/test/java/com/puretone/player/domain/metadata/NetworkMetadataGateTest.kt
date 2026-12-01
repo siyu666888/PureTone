@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.puretone.player.data.local.PureToneDatabase
 import com.puretone.player.data.media.MediaStoreScanner
+import com.puretone.player.data.local.entity.SongEntity
 import com.puretone.player.data.metadata.LyricsProvider
 import com.puretone.player.data.metadata.MetadataCandidate
 import com.puretone.player.data.metadata.SongMetadataProvider
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -169,14 +171,98 @@ class NetworkMetadataGateTest {
         settings.setNetworkMetadataEnabled(false)
         val provider = CountingMetadataProvider()
         val useCase = BackfillCoversUseCase(repo, provider, gate)
-        val (done, total, remaining) = useCase()
-        assertEquals(0, done)
-        assertEquals(0, total)
-        assertEquals(0, remaining)
+        val result = useCase()
+        assertEquals(0, result.done)
+        assertEquals(0, result.total)
+        assertEquals(0, result.remaining)
+        assertEquals(0, result.unmatched)
         assertEquals("provider 不应被调用", 0, provider.searchCount)
     }
 
+    @Test
+    fun `E9 首条候选不匹配时回退到后续通过闸门的候选`() = runTest {
+        db.songDao().upsertAll(
+            listOf(
+                SongEntity(
+                    id = 1L,
+                    mediaStoreId = 1L,
+                    title = "晴天",
+                    artist = "周杰伦",
+                    album = "Al",
+                    albumId = 1L,
+                    duration = 200_000,
+                    path = "/storage/emulated/0/Music/a.mp3",
+                    size = 1_000L,
+                    mimeType = "audio/mpeg"
+                )
+            )
+        )
+        // 首条是无关歌（旧实现 limit=1 时整首跳过）；第二条通过低置信闸门
+        val provider = FixedMetadataProvider(
+            listOf(
+                MetadataCandidate(
+                    title = "告白气球", artist = "周杰伦", album = "X",
+                    artworkUrl = "https://a1.mzstatic.com/1.jpg", year = 0
+                ),
+                MetadataCandidate(
+                    title = "晴天 (Live)", artist = "周杰伦", album = "X",
+                    artworkUrl = "https://a1.mzstatic.com/2.jpg", year = 0
+                )
+            )
+        )
+        val result = BackfillCoversUseCase(repo, provider, gate)()
+
+        assertEquals("应写入第二个（通过闸门的）候选的封面", 1, result.done)
+        assertEquals(0, result.unmatched)
+        assertEquals(0, result.remaining)
+        assertEquals("https://a1.mzstatic.com/2.jpg", db.songDao().getById(1L)?.coverUri)
+    }
+
+    @Test
+    fun `E9 无候选通过闸门时计入 unmatched`() = runTest {
+        db.songDao().upsertAll(
+            listOf(
+                SongEntity(
+                    id = 1L,
+                    mediaStoreId = 1L,
+                    title = "晴天",
+                    artist = "周杰伦",
+                    album = "Al",
+                    albumId = 1L,
+                    duration = 200_000,
+                    path = "/storage/emulated/0/Music/a.mp3",
+                    size = 1_000L,
+                    mimeType = "audio/mpeg"
+                )
+            )
+        )
+        val provider = FixedMetadataProvider(
+            listOf(
+                MetadataCandidate(
+                    title = "告白气球", artist = "周杰伦", album = "X",
+                    artworkUrl = "https://a1.mzstatic.com/1.jpg", year = 0
+                )
+            )
+        )
+        val result = BackfillCoversUseCase(repo, provider, gate)()
+
+        assertEquals("未写入不算成功", 0, result.done)
+        assertEquals("拒绝不再静默", 1, result.unmatched)
+        assertEquals(1, result.remaining)
+        assertNull("封面不应被写入", db.songDao().getById(1L)?.coverUri)
+    }
+
     // ---------- 测试替身 ----------
+
+    /** 返回固定候选列表的元数据 provider 替身（按 limit 截断） */
+    private class FixedMetadataProvider(
+        private val results: List<MetadataCandidate>
+    ) : SongMetadataProvider {
+        override val sourceName: String = "Fixed"
+
+        override suspend fun search(term: String, limit: Int): List<MetadataCandidate> =
+            results.take(limit)
+    }
 
     /** 记录调用次数的元数据 provider 替身 */
     private class CountingMetadataProvider : SongMetadataProvider {

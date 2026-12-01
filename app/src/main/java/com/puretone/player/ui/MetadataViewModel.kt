@@ -250,14 +250,17 @@ class MetadataViewModel @Inject constructor(
         if (_backfill.value != null) return
         backfillJob = viewModelScope.launch {
             try {
-                val (done, total, remaining) = backfillCoversUseCase { i, t -> _backfill.value = i to t }
+                val result = backfillCoversUseCase { i, t -> _backfill.value = i to t }
                 _backfill.value = null
-                if (total == 0) {
+                if (result.total == 0) {
                     _message.value = UiMessage.Res(R.string.pt_meta_011)
                     onDone(0)
                 } else {
-                    _message.value = UiMessage.Res(R.string.pt_meta_012, listOf<Any>(done, total, remaining))
-                    onDone(done)
+                    _message.value = UiMessage.Res(
+                        R.string.pt_meta_012,
+                        listOf<Any>(result.done, result.total, result.remaining)
+                    )
+                    onDone(result.done)
                 }
             } finally {
                 _backfill.value = null

@@ -57,6 +57,31 @@ class AudioEffectControllerTest {
     }
 
     @Test
+    fun `E4 关主开关后 status 不出现 SUPPORTED+0 的矛盾态`() {
+        val c = AudioEffectController()
+        c.markEqualizerSupportedForTest(bandCount = 5)
+        assertEquals(EffectAvailability.SUPPORTED, c.status.value.availability)
+        assertEquals(5, c.status.value.deviceBandCount)
+
+        c.setEnabled(false) // releaseEffects 清空活实例；旧实现 bandCount() 实时读 → SUPPORTED+0
+
+        assertEquals("关开关只关效果，支持性是 latched 事实", EffectAvailability.SUPPORTED, c.status.value.availability)
+        assertEquals("段数快照不随活实例清空而归零", 5, c.status.value.deviceBandCount)
+    }
+
+    @Test
+    fun `E4 detach 后 status 与 isAvailable 口径一致`() {
+        val c = AudioEffectController()
+        c.markEqualizerSupportedForTest(bandCount = 5)
+
+        c.detach() // 旧实现把 status 覆盖成 UNKNOWN+0，与 isAvailable=true 矛盾
+
+        assertTrue("设备支持事实不被 detach 清除", c.isAvailable)
+        assertEquals(EffectAvailability.SUPPORTED, c.status.value.availability)
+        assertEquals(5, c.status.value.deviceBandCount)
+    }
+
+    @Test
     fun `内置预设均为10段`() {
         AudioEffectController.PRESETS.forEach { (name, bands) ->
             assertEquals("预设 $name 应为 10 段", 10, bands.size)

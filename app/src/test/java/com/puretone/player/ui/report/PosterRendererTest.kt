@@ -111,6 +111,19 @@ class PosterRendererTest {
     }
 
     @Test
+    fun `E11 截断边界落在 emoji 代理对上时不产出孤立代理`() {
+        // 😀 是增补平面字符（2 个 Char）。maxW=45 时截断恰好停在代理对中间：
+        // 旧实现 dropLast 逐 Char 删，会留下 "ab"+高代理+"…" 的孤立代理（海报豆腐块）
+        val text = "ab\uD83D\uDE00cd"
+        val safe = PosterRenderer.ellipsizeByWidth(text, 45f, charMeasure)
+        assertEquals("ab…", safe)
+        assertFalse(
+            "结果不得含孤立高代理",
+            Character.isHighSurrogate(safe[safe.length - 2])
+        )
+    }
+
+    @Test
     fun `V2 周报内容含时段条与金句但无日历热力`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val content = ReportFormat.toPosterContent(context, buildData())

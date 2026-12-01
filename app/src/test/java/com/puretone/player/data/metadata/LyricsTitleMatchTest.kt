@@ -56,6 +56,22 @@ class LyricsTitleMatchTest {
     }
 
     @Test
+    fun `E8 tr-TR 系统环境下 I 归一仍为 ASCII i`() {
+        val original = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale("tr", "TR"))
+        try {
+            // 无参 lowercase() 在 tr-TR 下把 "I" 折成 "ı"，归一失效；Locale.ROOT 不受系统影响
+            assertEquals("img", LyricsTitleMatch.normalize("IMG"))
+            assertEquals(
+                LyricsTitleMatch.SCORE_EXACT,
+                LyricsTitleMatch.score("TIME", "time")
+            )
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
+
+    @Test
     fun `同曲变体按包含判定为可接受`() {
         // Live 版 / 伴奏 /  remaster 这类同曲变体必须放行
         assertTrue(LyricsTitleMatch.isAcceptable("晴天 (Live)", "晴天"))

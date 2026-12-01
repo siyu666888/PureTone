@@ -75,11 +75,14 @@ class EmbeddedLyricsReader @Inject constructor() {
                 ((head[8].toInt() and 0xFF) shl 8) or (head[9].toInt() and 0xFF)
         }
         if (frameSize <= 0 || sizeBytes !in 0..0xFF) return null
-        // D2：损坏 MP3 可把帧长声明到接近 syncsafe 上限（约 256MB），旧实现按声明值
-        // 直接分配 ByteArray → OOM / LMK 杀进程。USLT 歌词帧只有几 KB，512KB 足够。
-        if (!frameSizeAllowed(frameSize)) return null
-
-        val frameRegion = readFrameRegion(head, read, input, frameSize) ?: return null
+        // E1（继承 D2 防护意图）：头 6-9 字节的语义是**整个标签体**长度（含 APIC
+        // 大封面、TIT2、USLT 等全部帧），不是单个 USLT 帧长——现代 MP3 内嵌
+        // 1000×1000 封面时标签体常达 300-600KB，旧实现整标签拒绝会让「封面大、
+        // USLT 只有几 KB 且位于前部」的合法文件静默读不到歌词。D2 真正要防的是
+        // 「按声明值分配 ByteArray → OOM/LMK」：改为把解析窗口 clamp 到读取上限后
+        // 继续解析，声明值再大也只分配 MAX_HEADER_BYTES-10；截断边界由下方循环里
+        // dataStart + size > frameRegion.size → break 兜底，安全。
+        val frameRegion = readFrameRegion(head, read, input, tagParseWindow(frameSize)) ?: return null
 
         var offset = 0
         // 帧头长度：v2.2 = 3 字节 ID + 3 字节大小（无 flags）；
@@ -116,7 +119,10 @@ class EmbeddedLyricsReader @Inject constructor() {
 
     /**
      * 取帧区字节：已在 head 内直接切片；超出部分从流中补齐。
-     * D2：把短读循环与空流判定收在这里，避免 parseId3 的认知复杂度越线。
+     * 把短读循环收在这里，避免 parseId3 的认知复杂度越线。
+     * E10：第一次 read 即 EOF（文件在 head 之后立刻截断）不再特判返回 null——
+     * head 里已读入的前缀同样可能包含完整的 USLT/SYLT，统一交上层解析；
+     * 前缀里没有歌词帧时解析循环自然返回 null，与旧特判结局一致但不再丢前缀。
      */
     private fun readFrameRegion(
         head: ByteArray,
@@ -132,7 +138,6 @@ class EmbeddedLyricsReader @Inject constructor() {
             if (n < 0) break
             off += n
         }
-        if (off == 0) return null
         return head.copyOfRange(10, read) + rest.copyOf(off)
     }
 
@@ -225,11 +230,14 @@ class EmbeddedLyricsReader @Inject constructor() {
         private const val MAX_HEADER_BYTES = 512 * 1024
 
         /**
-         * 声明帧长是否允许分配（D2，纯函数供单测锁定）。
-         * 必须严格小于读取上限（还要留 10 字节给 ID3 头），否则损坏文件声明
-         * 接近 syncsafe 上限的帧长会让一次 ByteArray 分配吃掉数百 MB。
+         * 由声明的标签体长度算出实际解析窗口（E1，纯函数供单测锁定）。
+         *
+         * ID3v2 头 6-9 字节是整个标签体长度，可被损坏文件声明到接近 syncsafe
+         * 上限（约 256MB）——解析窗口 clamp 到 [MAX_HEADER_BYTES]-10：
+         * 声明值再大也只分配这么多内存（保留 D2 防护），同时不再整标签拒绝，
+         * 合法大封面标签（300-600KB）前部的 USLT 仍可读出。
          */
-        internal fun frameSizeAllowed(frameSize: Int): Boolean =
-            frameSize > 0 && frameSize <= MAX_HEADER_BYTES - 10
+        internal fun tagParseWindow(declaredTagSize: Int): Int =
+            declaredTagSize.coerceIn(0, MAX_HEADER_BYTES - 10)
     }
 }

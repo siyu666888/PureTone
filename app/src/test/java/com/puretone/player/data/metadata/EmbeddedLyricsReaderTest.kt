@@ -1,7 +1,6 @@
 package com.puretone.player.data.metadata
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -23,14 +22,20 @@ class EmbeddedLyricsReaderTest {
     private val reader = EmbeddedLyricsReader()
 
     @Test
-    fun `D2 声明接近syncsafe上限的帧长被拒绝分配`() {
-        // 损坏 MP3 头可声明 0x0FFFFFFF（约 256MB）而实际只有几十字节；
-        // 旧实现按声明值分配巨型 ByteArray，触发 OOM/LMK。
-        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(0x0FFF_FFFF))
-        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(512 * 1024))
-        assertTrue(EmbeddedLyricsReader.frameSizeAllowed(8 * 1024))
-        assertFalse(EmbeddedLyricsReader.frameSizeAllowed(0))
+    fun `E1 解析窗口 clamp 到读取上限以内`() {
+        // ID3 头 6-9 字节是整个标签体长度，可被损坏文件声明到 syncsafe 上限。
+        // 窗口 clamp 到 MAX_HEADER_BYTES-10：声明值再大也只分配这么多内存（D2 防护）。
+        assertEquals(0, EmbeddedLyricsReader.tagParseWindow(0))
+        assertEquals(-1.coerceAtMost(0), EmbeddedLyricsReader.tagParseWindow(-1))
+        assertEquals(8 * 1024, EmbeddedLyricsReader.tagParseWindow(8 * 1024))
+        assertEquals(512 * 1024 - 10, EmbeddedLyricsReader.tagParseWindow(512 * 1024))
+        assertEquals(512 * 1024 - 10, EmbeddedLyricsReader.tagParseWindow(0x0FFF_FFFF))
+    }
 
+    @Test
+    fun `D2 声明接近syncsafe上限的标签只分配窗口大小的内存`() {
+        // 损坏 MP3 头可声明 0x0FFFFFFF（约 256MB）而实际只有几十字节；
+        // 修复后按 clamp 后的窗口读取（不按声明值分配），且截断文件解析不出歌词。
         val file = temp.newFile("oversize.mp3")
         val header = ByteArray(10)
         header[0] = 'I'.code.toByte()
@@ -41,6 +46,30 @@ class EmbeddedLyricsReaderTest {
         file.writeBytes(header + ByteArray(16))
 
         assertNull(reader.read(file.absolutePath))
+    }
+
+    @Test
+    fun `E1 大封面标签体超读取上限不再整标签拒绝_前部USLT仍可读`() {
+        // 现代 MP3 内嵌 1000×1000 封面时标签体常达 300-600KB：
+        // 头部声明 600KB 标签体、实际文件在 USLT 之后即截断（模拟封面占位被略去）。
+        // 旧实现 frameSizeAllowed(600KB)=false 整体 return null；修复后 clamp 继续
+        // 解析前部 USLT。同时覆盖 E10：补读流首次即 EOF，head 前缀不丢弃。
+        val lyrics = "大封面里的歌词"
+        val uslt = usltFrame(text = lyrics, encoding = 3)
+        val declaredTag = 600 * 1024
+        val header = ByteArray(10)
+        header[0] = 'I'.code.toByte()
+        header[1] = 'D'.code.toByte()
+        header[2] = '3'.code.toByte()
+        header[3] = 3 // v2.3：标签体大小按普通大端解析
+        header[6] = ((declaredTag shr 24) and 0xFF).toByte()
+        header[7] = ((declaredTag shr 16) and 0xFF).toByte()
+        header[8] = ((declaredTag shr 8) and 0xFF).toByte()
+        header[9] = (declaredTag and 0xFF).toByte()
+        val file = temp.newFile("bigcover.mp3")
+        file.writeBytes(header + uslt)
+
+        assertEquals(lyrics, reader.read(file.absolutePath))
     }
 
     @Test
