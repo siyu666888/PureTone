@@ -67,7 +67,9 @@ object LyricsTitleMatch {
         // 仍是全角字符、isLetterOrDigit() 为真被保留，与半角曲名判为不匹配。
         val folded = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
         val sb = StringBuilder(folded.length)
-        for (ch in folded.lowercase()) {
+        // E8：显式 Locale.ROOT——无参 lowercase() 用系统 Locale，tr-TR 下 "I"→"ı"，
+        // 歌词与曲名的 I/i 归一失效（与 CoverUrlPolicy 口径对齐）
+        for (ch in folded.lowercase(java.util.Locale.ROOT)) {
             when {
                 ch.isLetterOrDigit() -> sb.append(ch)
                 ch.code in 0x4E00..0x9FFF -> sb.append(ch)

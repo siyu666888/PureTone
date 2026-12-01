@@ -210,8 +210,17 @@ internal class QueueOrchestrator(
         scope.launch {
             val entry = uiState.value.queue.getOrNull(index) ?: return@launch
             if (entry.isApe) {
-                apeResolver.transcodeToFile(entry.songId, entry.filePath)
-                    ?.let { replaceMediaItemUri(index, it) }
+                val wav = apeResolver.transcodeToFile(entry.songId, entry.filePath)
+                // E2：转码恢复后**先判后写**——旧实现先 replaceMediaItemUri 后查代次，
+                // 转码（可挂起数十秒）期间换队列/换主时，旧歌的 WAV 会写进新队列同
+                // index 位置，播那首会听到错的歌。双判据见 [canApplyTranscodedUri]；
+                // 判据与替换之间无挂起点，无 TOCTOU 窗口。
+                if (wav != null) {
+                    val live = uiState.value.queue.getOrNull(index)
+                    if (canApplyTranscodedUri(gate.isCurrent(generation), live?.songId, entry.songId)) {
+                        replaceMediaItemUri(index, wav)
+                    }
+                }
             }
             // R8-1/R8-2：跨挂起点后代次已变（换队列/淡化换主）即放弃，并重取当前 player，
             // 避免把旧 URI 写进新队列、或对已被换主降级的旧播放器 seek/play
@@ -326,8 +335,22 @@ internal class QueueOrchestrator(
         }.onFailure { Log.w(TAG, "replaceMediaItemUri failed at index=$index", it) }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "QueueOrchestrator"
+
+        /**
+         * E2：APE 转码（可挂起数十秒）恢复后的 URI 写入判据（纯函数供单测锁定）。
+         *
+         * 旧实现先 [replaceMediaItemUri] 后查代次，转码期间换队列/换主时旧歌的
+         * 转码产物会写进新队列同 index 位置。两道判据必须同时成立才允许写：
+         * 1. 代次仍是本命令的代次（期间未换队列/换主/队列结构变化）；
+         * 2. 当前队列同位置仍是同一首歌（songId 一致，防换队/重排后索引错位）。
+         */
+        internal fun canApplyTranscodedUri(
+            isCurrentGeneration: Boolean,
+            liveSongId: Long?,
+            transcodedSongId: Long
+        ): Boolean = isCurrentGeneration && liveSongId == transcodedSongId
     }
 }
 

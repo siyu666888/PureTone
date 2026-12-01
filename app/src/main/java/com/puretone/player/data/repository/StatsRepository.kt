@@ -35,9 +35,6 @@ class StatsRepository @Inject constructor(
     private val songDao: SongDao,
     private val db: PureToneDatabase
 ) {
-    /** D3：仅供单测确认两步写入确实处于同一事务；生产路径不注入 */
-    internal var transactionProbe: (() -> Unit)? = null
-
     // ---------- 听歌统计（只读聚合） ----------
 
     fun observeTotalPlays(): Flow<Long> = statsDao.observeTotalPlays()
@@ -115,8 +112,9 @@ class StatsRepository @Inject constructor(
     suspend fun clearHistory() {
         // D3：两步必须同事务。中途被杀/DB 锁失败只清历史却留下 play_count/last_played_at，
         // 榜单与「我的最爱」继续显示用户声称已删除的数据（本方法 KDoc 警告的隐私漏洞）。
+        // 同事务性由单测以 SQLite 触发器让第二步 ABORT、断言历史表被回滚来锁定（E12：
+        // 原 transactionProbe 可变钩子已从本 @Singleton 生产类移除）。
         db.withTransaction {
-            transactionProbe?.invoke()
             playHistoryDao.clear()
             songDao.resetPlayStats()
         }

@@ -1,6 +1,7 @@
 package com.puretone.player.playback.cast
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -109,6 +110,9 @@ internal object SsdpDiscovery {
                     "devices=${devices.size} 耗时=${System.currentTimeMillis() - started}ms"
             )
             Result(devices, bindPort, nic?.name, joined, traffic.tx, traffic.rx, found.size)
+        } catch (e: CancellationException) {
+            // E6：弹窗关闭取消搜索时，取消必须向上传播，不得被吞成空 Result
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "ssdp discover failed", e)
             CastNetworkLog.log("ownssdp 异常：${e.javaClass.simpleName} ${e.message}")

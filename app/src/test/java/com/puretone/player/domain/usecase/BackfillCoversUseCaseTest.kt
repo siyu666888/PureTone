@@ -36,6 +36,17 @@ class BackfillCoversUseCaseTest {
     }
 
     @Test
+    fun `E9 全角标题经 NFKC 后与半角查询匹配`() {
+        // 旧实现 isLikelyMatch 无 NFKC：候选返回全角 ＡＢＣ 时判不匹配 → 封面漏补
+        assertTrue(
+            isCoverCandidateAcceptable("ABC", "ＡＢＣ", "https://example.com/art.jpg")
+        )
+        assertTrue(
+            isCoverCandidateAcceptable("ＡＢＣ", "abc", "https://example.com/art.jpg")
+        )
+    }
+
+    @Test
     fun `D1 候选无封面或标题缺失时不接受`() {
         assertFalse(isCoverCandidateAcceptable("晴天", "晴天", null))
         assertFalse(isCoverCandidateAcceptable("晴天", null, "https://example.com/art.jpg"))

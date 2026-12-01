@@ -2,6 +2,7 @@ package com.puretone.player.domain.metadata
 
 import com.puretone.player.data.metadata.MetadataCandidate
 import com.puretone.player.util.ChineseText
+import java.util.Locale
 
 /**
  * 元数据匹配纯函数（domain 层）。
@@ -37,8 +38,13 @@ fun buildSearchTerm(artist: String, title: String): String =
  * 避免 autoFill 无脑套用第一条结果导致错误匹配被永久写入。
  */
 fun isLikelyMatch(queryTitle: String, candidateTitle: String): Boolean {
+    // E8：显式 Locale.ROOT——无参 lowercase() 用系统 Locale，tr-TR 下 "I"→"ı"，
+    // 与歌词/封面匹配的 I/i 归一失效（与 CoverUrlPolicy 口径对齐）。
+    // E9：先做 NFKC 折叠全角拉丁/数字——封面候选返回全角标题（ＡＢＣ）时
+    // 旧实现判不匹配导致封面漏补（D5 歌词路径已有同口径）。
     val norm = { s: String ->
-        s.lowercase().replace(Regex("[\\s\\p{Punct}]"), "")
+        java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT).replace(Regex("[\\s\\p{Punct}]"), "")
     }
     val a = norm(queryTitle)
     val b = norm(candidateTitle)

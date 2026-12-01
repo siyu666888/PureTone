@@ -77,6 +77,18 @@ class MetadataMatchingTest {
     }
 
     @Test
+    fun `E8 tr-TR 系统环境下 isLikelyMatch 的 I i 归一不失效`() {
+        val original = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale("tr", "TR"))
+        try {
+            assertTrue(isLikelyMatch("TIME", "time"))
+            assertTrue(isLikelyMatch("In The End", "in the end"))
+        } finally {
+            java.util.Locale.setDefault(original)
+        }
+    }
+
+    @Test
     fun `isLikelyMatch 无关标题返回 false`() {
         assertFalse(isLikelyMatch("ABC", "XYZ"))
     }

@@ -117,14 +117,37 @@ class StatsRepositoryTest {
 
     @Test
     fun `D3 清历史的两表写入处于同一事务`() = runTest {
-        var inTransaction = false
-        repo.transactionProbe = {
-            inTransaction = db.openHelper.writableDatabase.inTransaction()
-        }
+        // E12：transactionProbe 可变测试钩子已从 @Singleton 生产类移除。
+        // 同事务性改用触发器让第二步（resetPlayStats 的全表 UPDATE）ABORT 来验证：
+        // 两步若不在同一事务，历史表会先被清空再失败；同事务则整体回滚、历史保留。
+        db.songDao().upsertAll(
+            listOf(
+                SongEntity(
+                    id = 1L,
+                    mediaStoreId = 1L,
+                    title = "a.mp3",
+                    artist = "Artist",
+                    album = "Album",
+                    albumId = 1L,
+                    duration = 200_000,
+                    path = "/storage/emulated/0/Music/a.mp3",
+                    size = 1_000L,
+                    mimeType = "audio/mpeg"
+                )
+            )
+        )
+        db.playHistoryDao().insert(
+            PlayHistoryEntity(songId = 1L, playedAt = 1_000L, durationMs = 200_000L)
+        )
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_reset BEFORE UPDATE ON songs " +
+                "BEGIN SELECT RAISE(ABORT, 'test-rollback'); END"
+        )
 
-        repo.clearHistory()
+        val threw = runCatching { repo.clearHistory() }
 
-        assertTrue("两步清理必须同事务，避免只清一半留下隐私数据", inTransaction)
+        assertTrue("第二步 ABORT 应向外抛出", threw.isFailure)
+        assertEquals("同事务回滚：历史表未被清掉", 1L, repo.observeHistoryCount().first())
     }
 
     /**

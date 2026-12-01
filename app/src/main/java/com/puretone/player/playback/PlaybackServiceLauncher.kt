@@ -99,9 +99,18 @@ class PlaybackServiceLauncher @Inject constructor(
                 {
                     runCatching { future.get() }
                         .onSuccess { controller ->
-                            // F10：若服务已先 bind 完成（onServiceBound 读过空槽返回），
-                            // 此刻才拿到的 controller 已无人会来取，必须自行延时释放。
-                            if (bootstrapSlot.onReady(controller)) scheduleRelease(controller)
+                            when (val outcome = bootstrapSlot.onReady(controller)) {
+                                // F10：若服务已先 bind 完成（onServiceBound 读过空槽返回），
+                                // 此刻才拿到的 controller 已无人会来取，必须自行延时释放。
+                                is BootstrapControllerSlot.ReadyOutcome.SelfRelease ->
+                                    scheduleRelease(controller)
+                                // E5：连续两次 startByBinding（连点桌面小部件）时，第二个
+                                // onReady 会顶替槽内尚未交接的旧 controller——旧值已无人
+                                // 再取，必须立即安排释放，否则 binder 连接泄漏。
+                                is BootstrapControllerSlot.ReadyOutcome.Displaced ->
+                                    scheduleRelease(outcome.displaced)
+                                is BootstrapControllerSlot.ReadyOutcome.Stored -> Unit
+                            }
                         }
                         .onFailure { Log.w(TAG, "bind MediaSessionService failed", it) }
                 },
@@ -116,23 +125,37 @@ class PlaybackServiceLauncher @Inject constructor(
 }
 
 /**
- * 兜底 controller 的交接槽（F10）。
+ * 兜底 controller 的交接槽（F10；E5 增补顶替语义）。
  *
  * 两个事件可能以任意顺序到达：[onBound]（服务 bind 完成，主线程）与 [onReady]
  * （`buildAsync` 回调，任意线程）。旧实现用一个可空字段：回调晚于 bind 时字段被赋上
  * controller，但 `onServiceBound` 早已读过 null 返回，这个 controller 永久泄漏。
  *
  * 这里把「服务是否已 bind」与「controller 是否已就绪」合成一把锁下的复合状态，
- * 由晚到的一方负责释放——[onReady] 返回 true 表示服务已 bind、调用方须自行释放；
- * [onBound] 返回非 null 表示 controller 已就绪、由 bind 方释放。泛型化是为了纯 JVM 单测
- * 能直接锁两种交错顺序，无需构造 [MediaController]。
+ * 由晚到的一方负责释放。[onReady] 的返回值把释放责任完整交回调用方：
+ * 服务已 bind → 调用方自行释放本次对象；槽内已有未交接的旧对象 → 本次存入顶替，
+ * 旧对象经 [ReadyOutcome.Displaced] 交回调用方释放（E5：连续两次 startByBinding
+ * 的第二个 onReady 若直接覆盖 pending，首个 controller 的 binder 连接即泄漏）。
+ * 泛型化是为了纯 JVM 单测能直接锁各种交错顺序，无需构造 [MediaController]。
  */
 internal class BootstrapControllerSlot<T> {
     private val lock = Any()
     private var bound = false
     private var pending: T? = null
 
-    /** 服务已 bind：返回此刻已就绪、应由本方释放的 controller（null = 回调还没到） */
+    /** [onReady] 的结果：由调用方按语义释放对应对象 */
+    sealed interface ReadyOutcome<out T> {
+        /** 服务已 bind：调用方必须自行释放本次传入的对象 */
+        data object SelfRelease : ReadyOutcome<Nothing>
+
+        /** 未 bind：对象已存槽，等待 [onBound] 释放 */
+        data object Stored : ReadyOutcome<Nothing>
+
+        /** 未 bind，但槽内更早的对象被本次顶替：调用方必须释放 [displaced] */
+        data class Displaced<out T>(val displaced: T) : ReadyOutcome<T>
+    }
+
+    /** 服务已 bind：返回此刻已就绪、应由本方释放的对象（null = 回调还没到） */
     fun onBound(): T? = synchronized(lock) {
         bound = true
         val ready = pending
@@ -140,11 +163,14 @@ internal class BootstrapControllerSlot<T> {
         ready
     }
 
-    /** 异步回调拿到 controller：返回 true 表示服务已 bind，调用方必须自行释放 */
-    fun onReady(value: T): Boolean = synchronized(lock) {
-        if (bound) true else {
+    /** 异步回调拿到对象：按 [ReadyOutcome] 语义由调用方释放对应对象 */
+    fun onReady(value: T): ReadyOutcome<T> = synchronized(lock) {
+        if (bound) {
+            ReadyOutcome.SelfRelease
+        } else {
+            val old = pending
             pending = value
-            false
+            if (old != null) ReadyOutcome.Displaced(old) else ReadyOutcome.Stored
         }
     }
 }

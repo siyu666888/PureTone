@@ -73,6 +73,10 @@ class FfmpegKitTranscoder @Inject constructor() : Transcoder {
                 return@withContext false
             }
             success && request.destination.length() > 0
+        } catch (e: CancellationException) {
+            // E3：外层兜底不得吞取消——withTimeoutOrNull 取消路径已在内层重抛，
+            // 这里再接住会把已取消的调用链伪装成「转码失败」继续走错误路径
+            throw e
         } catch (t: Throwable) {
             false
         }

@@ -47,6 +47,18 @@ internal object SoapClient {
      */
     private const val MAX_BODY_BYTES = 256 * 1024
 
+    /** E7：实体体（`&` 与 `;` 之间）的合理长度上限——超出按普通文本处理，防病态输入 */
+    private const val MAX_ENTITY_LEN = 32
+
+    /** E7：XML 预定义命名实体 */
+    private val NAMED_ENTITIES = mapOf(
+        "apos" to "'",
+        "quot" to "\"",
+        "gt" to ">",
+        "lt" to "<",
+        "amp" to "&"
+    )
+
     /**
      * 一次 HTTP 往返。
      *
@@ -168,25 +180,50 @@ internal object SoapClient {
     /**
      * XML 文本实体解码（F11），与 [escape] 互为逆操作。
      *
-     * 顺序有讲究：命名实体必须先于 `&amp;` 解，否则 `&amp;lt;` 会被二次解码成 `<`；
-     * 数字实体 `&#123;` / `&#x1F;` 也一并处理，非法码点原样保留（绝不吞信息）。
+     * E7：重写为**单遍扫描**——旧实现按固定顺序串联 replace，数字实体排在
+     * `&amp;` 之后会把 `&amp;#65;`（字面值 `&#65;`）二次解码成 `A`；且 `Char(it)`
+     * 只覆盖 BMP，`&#128512;`（emoji）解码失败；`&#0;` 会产出 NUL 进设备名。
+     * 单遍扫描保证每个实体恰好解码一次，产出字符不会被重新解释：
+     * - 数字实体（十进制/十六进制，大小写 X 均可）经 [decodeCodePoint]，非法码点原样保留；
+     * - 5 个命名实体；`&amp;` 与数字实体互不串扰（`&amp;#65;` → `&#65;`）。
      */
     internal fun unescapeXml(text: String): String {
         if ('&' !in text) return text
-        return text
-            .replace("&apos;", "'")
-            .replace("&quot;", "\"")
-            .replace("&gt;", ">")
-            .replace("&lt;", "<")
-            .replace("&amp;", "&")
-            .replace(Regex("&#x([0-9a-fA-F]+);")) { m ->
-                runCatching { m.groupValues[1].toInt(16) }.getOrNull()
-                    ?.let { runCatching { Char(it).toString() }.getOrNull() } ?: m.value
+        val sb = StringBuilder(text.length)
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c != '&') {
+                sb.append(c)
+                i++
+                continue
             }
-            .replace(Regex("&#(\\d+);")) { m ->
-                runCatching { m.groupValues[1].toInt() }.getOrNull()
-                    ?.let { runCatching { Char(it).toString() }.getOrNull() } ?: m.value
+            val semi = text.indexOf(';', i + 1)
+            // 无分号或实体体超长：当普通文本处理，绝不吞字符
+            if (semi == -1 || semi - i > MAX_ENTITY_LEN) {
+                sb.append(c)
+                i++
+                continue
             }
+            val body = text.substring(i + 1, semi)
+            val decoded = when {
+                body.length > 2 && body[0] == '#' && (body[1] == 'x' || body[1] == 'X') ->
+                    body.substring(2).toIntOrNull(16)?.let(::decodeCodePoint)
+                body.length > 1 && body[0] == '#' ->
+                    body.substring(1).toIntOrNull(10)?.let(::decodeCodePoint)
+                else -> NAMED_ENTITIES[body]
+            }
+            if (decoded == null) sb.append(text, i, semi + 1) else sb.append(decoded)
+            i = semi + 1
+        }
+        return sb.toString()
+    }
+
+    /** 码点 → 字符：0、代理区、越界一律非法（原样保留，绝不产出 NUL/孤立代理） */
+    private fun decodeCodePoint(code: Int): String? = when {
+        code <= 0 || code > Character.MAX_CODE_POINT ||
+            code in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code -> null
+        else -> String(Character.toChars(code))
     }
 
     /** 压成一行并截断，用于诊断落盘 */
