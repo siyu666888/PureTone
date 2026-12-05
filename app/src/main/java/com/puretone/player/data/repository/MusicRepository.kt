@@ -180,6 +180,10 @@ class MusicRepository @Inject constructor(
         val scanned: List<ScannedSong>
         val currentPaths: Set<String>
         val skippedNonMusic: Int
+        // R11-6：水位必须与查询快照同一时刻。旧实现扫描完成后才记水位，
+        // 大曲库校验封面可达数秒；文件若在本轮 query 之后、水位之前被改写，
+        // 且 DATE_MODIFIED 秒 < 下轮 sinceSec，就会被永久跳过（UI 无 forceFull 入口）。
+        val scanStartMs = System.currentTimeMillis()
         if (incremental) {
             val result = scanner.scanChanged(sinceMs)
             scanned = result.changed
@@ -280,9 +284,9 @@ class MusicRepository @Inject constructor(
                 songDao.deleteByPathIn(chunk)
             }
         }
-        // 只在整轮同步成功后推进时间戳：中途异常则下次仍从上次时间点增量，
-        // 不会把「本次没扫到的变更」永久跳过。
-        settings.setLastScanMs(System.currentTimeMillis())
+        // 只在整轮同步成功后推进时间戳：中途异常则下次仍从上次时间点增量。
+        // R11-6：用扫描开始时刻（与查询快照同源）而非完成时刻，避免跨秒窗口漏检。
+        settings.setLastScanMs(scanWatermarkMs(scanStartMs, System.currentTimeMillis()))
 
         // B1：删除被安全闸抑制时 deletePaths 为空，旧实现仍返回 removed = removed.size
         // （UI 会显示「已移除 N 首」而库里原封不动），且 total 用媒体库路径数而非曲库行数。
@@ -624,5 +628,11 @@ class MusicRepository @Inject constructor(
 
         /** 过期历史清理的最小间隔（P3-19）：1 小时 */
         const val HISTORY_CLEANUP_INTERVAL_MS = 60L * 60 * 1000
+
+        /**
+         * R11-6：增量水位必须与查询快照同一时刻。返回扫描开始时刻而非完成时刻，
+         * 避免「查询之后、水位之前被改写的跨秒文件」被永久跳过；抽纯函数供单测锁定。
+         */
+        internal fun scanWatermarkMs(scanStartMs: Long, scanEndMs: Long): Long = scanStartMs
     }
 }

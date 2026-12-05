@@ -31,14 +31,14 @@ class LrcLibLyricsProvider @Inject constructor() : LyricsProvider {
     /** 命中方式（供聚合器判定渠道） */
     enum class Match { EXACT, SEARCH }
 
-    /** 最近一次命中的方式；未命中时为 null */
-    @Volatile
-    var lastMatch: Match? = null
-        private set
+    /**
+     * R11-12：一次调用同时返回歌词与命中方式。聚合器据此判定渠道，不再跨调用读取
+     * 单例上的可变 lastMatch——并发取词时 A 请求会被 B 改写，造成渠道诊断错配。
+     */
+    data class Hit(val lrc: String, val match: Match)
 
-    override suspend fun fetch(artist: String, title: String, durationMs: Long): String? =
+    suspend fun fetchWithMatch(artist: String, title: String, durationMs: Long): Hit? =
         withContext(Dispatchers.IO) {
-            lastMatch = null
             val a = artist.trim().takeIf { it.isNotBlank() && it != "<unknown>" && it != "未知艺术家" }.orEmpty()
             val t = title.trim()
             if (t.isBlank()) return@withContext null
@@ -46,26 +46,22 @@ class LrcLibLyricsProvider @Inject constructor() : LyricsProvider {
             // 1) 精确匹配
             val exact = runCatching { getJson(buildGetUrl(t, a)) }.getOrNull()
             pickFrom(exact, durationMs)?.let {
-                lastMatch = Match.EXACT
-                return@withContext it
+                return@withContext Hit(it, Match.EXACT)
             }
 
             // 2) 搜索兜底：先找同步，再找纯文本
             val arr = runCatching { getJsonArray(buildSearchUrl(t, a)) }.getOrNull()
             if (arr != null) {
                 val synced = pickSynced(arr, t)
-                if (synced != null) {
-                    lastMatch = Match.SEARCH
-                    return@withContext synced
-                }
+                if (synced != null) return@withContext Hit(synced, Match.SEARCH)
                 val plain = pickPlain(arr, t)
-                if (plain != null) {
-                    lastMatch = Match.SEARCH
-                    return@withContext plainToLrc(plain, durationMs)
-                }
+                if (plain != null) return@withContext Hit(plainToLrc(plain, durationMs), Match.SEARCH)
             }
             null
         }
+
+    override suspend fun fetch(artist: String, title: String, durationMs: Long): String? =
+        fetchWithMatch(artist, title, durationMs)?.lrc
 
     /**
      * 从搜索结果里挑出第一条**曲名对得上**的同步歌词。

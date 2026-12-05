@@ -1,5 +1,6 @@
 package com.puretone.player.playback.cast
 
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -142,5 +143,18 @@ class CastFilePreparerTest {
         val result = preparer.prepare(songId = 7L, path = src.absolutePath)
 
         assertTrue(result is CastFilePreparer.Result.Failed)
+    }
+
+    // ------------------------------------------------------------------ 取消语义（R11-3）
+
+    @Test
+    fun `转码回调抛 CancellationException 必须原样上抛不得收敛为失败`() = runTest {
+        val src = existingFile("song_r11_3.ape")
+        val preparer = CastFilePreparer { _, _ -> throw CancellationException("投屏取消") }
+
+        val thrown = runCatching { preparer.prepare(songId = 8L, path = src.absolutePath) }
+            .exceptionOrNull()
+
+        assertTrue("取消必须原样上抛，不能被吞成 Result.Failed", thrown is CancellationException)
     }
 }

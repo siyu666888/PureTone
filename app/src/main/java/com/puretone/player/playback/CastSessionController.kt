@@ -57,7 +57,7 @@ internal class CastSessionController(
     private val recastCurrent: () -> Unit,
 ) : CastCommandSink, CastQueueSink {
 
-    private companion object {
+    companion object {
         const val TAG = "CastSessionController"
 
         /**
@@ -101,7 +101,20 @@ internal class CastSessionController(
 
         /** 降级整套重投的提示（与 [onCastInterrupted] 共用同一句文案） */
         const val RECAST_NOTICE = "投屏中断，已自动重连当前曲目"
+
+        /**
+         * R11-10：观察窗醒来时判定会话是否仍是同一个。中断自动重投不改 sessionSeq，
+         * 用户断开/重新投送会递增——「断开→立刻重投同一首」也能被识别。
+         */
+        internal fun isSameCastSession(current: Long, observed: Long): Boolean = current == observed
     }
+
+    /**
+     * R11-10：用户主动会话序号。只在 [startCast] / [stopCast] 入口递增，
+     * 中断自动重投（recastCurrent）不改——与 pushGeneration 正交，
+     * 用于在 800ms 观察窗醒来时识别「断开→立刻重投同一首」的新会话。
+     */
+    private val sessionSeq = AtomicLong(0L)
 
     /** 投屏态的 MediaSession 门面。在 bind 时按当前 player 重建（player 换了就要换包装） */
     private var castPlayer: CastPlaybackPlayer? = null
@@ -281,6 +294,7 @@ internal class CastSessionController(
      * 改了目标，本地播放已由那条路径恢复，这里再拉一次会把新一轮投送也打断。
      */
     fun startCast(device: CastDevice, song: SongEntity) {
+        sessionSeq.incrementAndGet() // R11-10：用户主动开始新会话
         scope.launch {
             // 投屏前先记下落地的本地播放位置（蓝牙 / 本地播放都可能已播到中段）。
             // 投出去后把渲染器 seek 到该位置，避免「从头开始播放」。
@@ -328,6 +342,7 @@ internal class CastSessionController(
      * 会把命令发去已经停掉的渲染器。
      */
     fun stopCast() {
+        sessionSeq.incrementAndGet() // R11-10：用户主动断开，作废在途的中断恢复协程
         scope.launch {
             val snapshot = dlnaCast.state.value
             dlnaCast.stopCast()
@@ -458,15 +473,19 @@ internal class CastSessionController(
         // 提示落在统一错误通道（PlayerScreen 把它传给遥控页 notice 位，复用已有展示处）；
         // 诊断日志同时留一份可追溯证据，避免提示被 dismiss 后无从查证。
         uiState.update { it.copy(error = RECAST_NOTICE) }
+        // R11-10：会话指纹只由用户主动的 startCast/stopCast 递增，中断自动重投不改。
+        // pushGeneration 会被 recastCurrent 自增，不能拿来判「同曲重投」是否换了会话。
+        val session = sessionSeq.get()
         recastCurrent()
         scope.launch {
             delay(RECAST_SEEK_DELAY_MS)
             val st = dlnaCast.state.value
             val songChanged = uiState.value.currentSongId != songId
-            if (!st.isCasting || songChanged) {
+            if (!st.isCasting || songChanged || !isSameCastSession(sessionSeq.get(), session)) {
                 CastNetworkLog.log(
                     "cast-interrupted-seek canceled casting=${st.isCasting} " +
-                        "songChanged=$songChanged gen=${st.pushGeneration} entryGen=$generation"
+                        "songChanged=$songChanged gen=${st.pushGeneration} " +
+                        "session=$session currentSession=${sessionSeq.get()}"
                 )
                 return@launch
             }

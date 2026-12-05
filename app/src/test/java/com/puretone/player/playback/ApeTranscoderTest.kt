@@ -140,9 +140,10 @@ class ApeTranscoderTest {
 
     @Test
     fun `超出上限时按 LRU 淘汰最久未用的曲目`() = runTest {
-        // 每个产物约 60 字节，上限 120 字节：第三个转完必然触发淘汰
+        // 每个产物约 60 字节，上限 100 字节：R11-11 后 LRU 排除本次 target，
+        // 第三个转完时旧的两个合计 120 > 100，必然淘汰其中最久未用的 1 号。
         val fake = FakeTranscoder(payloadBytes = 60)
-        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 120))
+        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 100))
 
         // 时间戳需严格递增，否则 LRU 排序不稳定（文件系统精度差异）
         transcoder.ensureWav(1, newSourceFile(1).absolutePath)
@@ -154,13 +155,31 @@ class ApeTranscoderTest {
         assertFalse("最久未用的 1 号应被淘汰", File(cacheDir, "ape_1.wav").exists())
         assertTrue(File(cacheDir, "ape_2.wav").exists())
         assertTrue(File(cacheDir, "ape_3.wav").exists())
-        assertTrue("淘汰后总量应回到上限内", transcoder.cacheSize() <= 120)
+        // R11-11：LRU 不淘汰本次 target（3 号），故旧缓存（1、2 号）总和须回到上限内；
+        // 全量 cacheSize 可因受保护的 target 暂时超过上限，这是预期取舍。
+        val oldCacheBytes = listOf(1L, 2L).sumOf { File(cacheDir, "ape_$it.wav").takeIf(File::exists)?.length() ?: 0L }
+        assertTrue("旧缓存淘汰后应回到上限内", oldCacheBytes <= 100)
+    }
+
+    @Test
+    fun `R11-11 单个产物超过上限时本次 target 不得被淘汰`() = runTest {
+        // 上限 10 字节、产物 100 字节：旧实现删完其他文件仍超限，会把刚产出的
+        // target 自己也删掉，ensureWav 返回不存在的 File → 该曲缓存永久不可用。
+        val fake = FakeTranscoder(payloadBytes = 100)
+        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 10))
+        transcoder.ensureWav(1, newSourceFile(1).absolutePath)
+        val target = transcoder.ensureWav(2, newSourceFile(2).absolutePath)
+
+        assertNotNull("必须返回可用的产物路径", target)
+        assertTrue("本次刚产出的 target 绝不能被 LRU 淘汰", target!!.exists())
+        assertFalse("更早的 1 号应被淘汰", File(cacheDir, "ape_1.wav").exists())
     }
 
     @Test
     fun `命中缓存会刷新 LRU 位置，避免刚听过的歌被淘汰`() = runTest {
+        // R11-11：LRU 排除本次 target，故旧缓存合计需超过上限（60+60=120 > 100）
         val fake = FakeTranscoder(payloadBytes = 60)
-        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 120))
+        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 100))
         val source1 = newSourceFile(1)
 
         transcoder.ensureWav(1, source1.absolutePath)

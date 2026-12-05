@@ -109,7 +109,10 @@ class ApeTranscoder @Inject constructor(
                             // 记录源指纹，供后续命中校验（P2-15）
                             writeMeta(songId, source)
                             touch(target)
-                            trimCache()
+                            // R11-11：淘汰时必须排除本次刚产出的 target。单个 WAV
+                            // 超过 maxBytes 时旧实现会一路删到 target 自身，随后
+                            // ensureWav 仍返回不存在的 File，该曲缓存永久不可用。
+                            trimCache(exclude = target)
                             target
                         }
                     } else {
@@ -138,12 +141,14 @@ class ApeTranscoder @Inject constructor(
     private fun touch(file: File) = file.setLastModified(System.currentTimeMillis())
 
     /** 超出字节上限时淘汰最久未使用的缓存（按 lastModified LRU） */
-    private fun trimCache() {
+    private fun trimCache(exclude: File? = null) {
         // 仅 WAV 参与 LRU 与字节统计；指纹元文件（.meta）与临时文件（.tmp）是簿记，
         // 不计入额度、不参与淘汰（P2-15 引入 .meta 后必须排除，否则会挤掉真实缓存）。
         // 被淘汰的 WAV 一并删除其 .meta，避免遗留孤儿元文件。
+        // R11-11：exclude 保护本次刚产出的 target（单文件超上限时也不能被淘汰）。
+        // LRU 只在其它缓存上生效；排除 target 后若总量已在上限内，不再淘汰旧缓存。
         val files = cacheDir.listFiles()
-            ?.filter { it.isFile && it.extension == "wav" }
+            ?.filter { it.isFile && it.extension == "wav" && it.absolutePath != exclude?.absolutePath }
             ?.sortedBy { it.lastModified() } ?: return
         var total = files.sumOf { it.length() }
         if (total <= cachePolicy.maxBytes) return

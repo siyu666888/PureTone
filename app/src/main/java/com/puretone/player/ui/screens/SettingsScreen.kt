@@ -366,6 +366,8 @@ fun SettingsScreen(
                             // （enabled 标志要等重组才生效，挡不住这一瞬）。
                             if (exporting) return@clickable
                             exporting = true
+                            // R11-8：进入时清空上次失败文案，避免成功导出后红字常驻误导
+                            exportMsg = null
                             exportScope.launch {
                                 try {
                                     DiagnosticExport.exportAndShare(context)

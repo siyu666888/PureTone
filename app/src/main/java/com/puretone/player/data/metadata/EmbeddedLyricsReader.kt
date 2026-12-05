@@ -43,7 +43,10 @@ class EmbeddedLyricsReader @Inject constructor() {
         // 只读文件头 + 若干 KB：USLT 帧通常在文件前部，不必整文件读入内存
         return runCatching {
             file.inputStream().use { input ->
-                val head = ByteArray(minOf(file.length().toInt(), MAX_HEADER_BYTES))
+                // R11-13：先以 Long 取 min 再转 Int，杜绝 ≥2GiB 文件 toInt() 溢出为负
+                // （负长度会让 ByteArray 抛 NegativeArraySizeException 被吞成 null，
+                // 超大音频永远读不到内嵌歌词）。MAX_HEADER_BYTES 本身即安全上界。
+                val head = ByteArray(readHeadSize(file.length()))
                 val read = input.read(head)
                 if (read < 10) return null
                 if (!isId3(head)) return null
@@ -239,5 +242,13 @@ class EmbeddedLyricsReader @Inject constructor() {
          */
         internal fun tagParseWindow(declaredTagSize: Int): Int =
             declaredTagSize.coerceIn(0, MAX_HEADER_BYTES - 10)
+
+        /**
+         * R11-13：按文件真实长度算文件头读取大小。必须先以 Long 取 min 再转 Int，
+         * 否则 ≥2GiB 文件 `toInt()` 溢出为负 → ByteArray 抛异常被吞 → 超大音频
+         * 永远读不到内嵌歌词。上限本身即安全上界，无需按真实文件长度分配。
+         */
+        internal fun readHeadSize(fileLength: Long): Int =
+            minOf(fileLength, MAX_HEADER_BYTES.toLong()).toInt()
     }
 }

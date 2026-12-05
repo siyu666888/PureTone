@@ -151,8 +151,8 @@ private fun ControlIcon(
     Image(
         provider = remember(resId, tint) { iconProvider(context, resId, tint) },
         contentDescription = description,
-        // 命中区域撑到 40dp（图标本体 48px），手指点得中
-        modifier = GlanceModifier.size(40.dp).padding(6.dp).clickable(action),
+        // R11-14：命中区 48dp（无障碍最小触控目标），图标本体仍 48px 用 Fit 缩放
+        modifier = GlanceModifier.size(48.dp).padding(6.dp).clickable(action),
         contentScale = ContentScale.Fit
     )
 }

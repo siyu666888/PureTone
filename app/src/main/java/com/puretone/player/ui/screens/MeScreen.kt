@@ -1,5 +1,6 @@
 package com.puretone.player.ui.screens
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import com.puretone.player.R
 
 import androidx.compose.foundation.layout.Arrangement
@@ -216,7 +217,13 @@ fun MeScreen(
                         }
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(pw.playlist.name, style = MaterialTheme.typography.titleMedium)
+                            // R11-15：歌单名用户自由输入，长名/emoji 不得撑高卡片顶歪操作区
+                            Text(
+                                pw.playlist.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                                 Text(
                                     stringResource(R.string.pt_me_010, pw.songs.size),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
