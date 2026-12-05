@@ -204,6 +204,18 @@ class EmbeddedLyricsReaderTest {
         return "SYLT".toByteArray(Charsets.ISO_8859_1) + frameHeader(payload) + payload
     }
 
+    @Test
+    fun `R11-13 超大文件读取头大小不得溢出为负`() {
+        // ≥2GiB 文件旧实现 file.length().toInt() 溢出为负 → ByteArray(负) 抛异常
+        // 被吞成 null，超大音频永远读不到内嵌歌词。
+        assertEquals(
+            512 * 1024,
+            EmbeddedLyricsReader.readHeadSize(3L * 1024 * 1024 * 1024)
+        )
+        assertEquals(64, EmbeddedLyricsReader.readHeadSize(64L))
+        assertEquals(0, EmbeddedLyricsReader.readHeadSize(0L))
+    }
+
     /** 帧头：4 字节 size（普通大端）+ 2 字节 flags */
     private fun frameHeader(payload: ByteArray): ByteArray {
         val size = payload.size

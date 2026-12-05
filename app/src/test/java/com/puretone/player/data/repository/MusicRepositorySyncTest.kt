@@ -124,6 +124,16 @@ class MusicRepositorySyncTest {
     }
 
     @Test
+    fun `R11-6 增量水位取扫描开始时刻而非完成时刻`() {
+        // 大曲库封面校验耗时数秒：若水位取完成时刻，期间被改写且 DATE_MODIFIED
+        // 秒 < 下轮 sinceSec 的文件会被永久跳过（UI 无 forceFull 入口）。
+        assertEquals(
+            1_000L,
+            MusicRepository.scanWatermarkMs(scanStartMs = 1_000L, scanEndMs = 5_000L)
+        )
+    }
+
+    @Test
     fun `sync removes filtered recordings but keeps music`() = runTest {
         val musicA = "/storage/emulated/0/Music/a.mp3"
         val musicB = "/storage/emulated/0/Music/b.flac"

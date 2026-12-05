@@ -570,6 +570,17 @@ object PosterRenderer {
     internal fun ellipsize(p: Paint, text: String, maxW: Float): String =
         ellipsizeByWidth(text, maxW) { p.measureText(it) }
 
+    /**
+     * R11-16：删除最后一个「完整字形」，不拆 emoji 代理对。
+     * E11 的保护原先只在 ellipsizeByWidth 内联，wrapTextByWidth 第三行遗漏——
+     * 抽成共用函数后两处统一调用，避免再漏。
+     */
+    internal fun dropLastGrapheme(text: String): String {
+        var s = text.dropLast(1)
+        if (s.isNotEmpty() && Character.isHighSurrogate(s.last())) s = s.dropLast(1)
+        return s
+    }
+
     /** F4：省略号核心纯函数，[measure] 由调用方注入，避免测试依赖 Robolectric 的 Paint 文本测量 */
     internal fun ellipsizeByWidth(
         text: String,
@@ -579,10 +590,7 @@ object PosterRenderer {
         if (measure(text) <= maxW) return text
         var s = text
         while (s.isNotEmpty() && measure("$s…") > maxW) {
-            s = s.dropLast(1)
-            // E11：emoji（surrogate pair，两个 Char）不能拆半——删到末位是高代理时
-            // 说明把一个增补平面字符切掉了一半，海报会出现孤立代理（豆腐/乱码），再删一位
-            if (s.isNotEmpty() && Character.isHighSurrogate(s.last())) s = s.dropLast(1)
+            s = dropLastGrapheme(s)
         }
         return "$s…"
     }
@@ -618,7 +626,8 @@ object PosterRenderer {
         if (remaining.isNotEmpty()) {
             var s = remaining
             if (measure(s) > maxW) {
-                while (s.isNotEmpty() && measure("$s…") > maxW) s = s.dropLast(1)
+                // R11-16：与 ellipsizeByWidth 共用代理对保护，避免拆半 emoji
+                while (s.isNotEmpty() && measure("$s…") > maxW) s = dropLastGrapheme(s)
                 s = "$s…"
             }
             lines += s

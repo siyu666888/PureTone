@@ -201,10 +201,14 @@ internal class QueueOrchestrator(
         // P2-13：服务未就绪时旧实现写 PendingPlay(emptyList(), index, 0L)，
         // bind 后 doSetQueueAndPlay 在 songs.isEmpty() 处直接 return → 点了队列项却无声。
         // 改为标记「待恢复会话」，服务起来后由 bind() 真正恢复上次队列。
-        val p = playerProvider() ?: run { gate.pendRestore(); serviceLauncher.ensureStarted(); return }
+        if (playerProvider() == null) {
+            gate.pendRestore()
+            serviceLauncher.ensureStarted()
+            return
+        }
         if (index !in uiState.value.queue.indices) return
-        // R8-6：挂起前记录用户播放意图，转码恢复后据此决定 play/pause，覆盖转码中的暂停意图
-        val wasPlaying = p.isPlaying
+        // R11-7：不在挂起前快照播放意图。转码可挂起数十秒至 5 分钟，期间用户按暂停
+        // 后旧快照仍为 true，恢复时会擅自出声。恢复后读实时 playWhenReady。
         // R8-1：本命令取代次；APE 转码可挂起数十秒，恢复后须自检，否则会劫持换主/换队后的新队列
         val generation = gate.nextGeneration()
         scope.launch {
@@ -232,10 +236,10 @@ internal class QueueOrchestrator(
                 // 投屏态不本地起播：只推进本地镜像（通知栏据此显示当前曲），
                 // 真正出声的是随后重新投送的渲染器。否则手机与电视同时出声。
                 live.pause()
-            } else if (wasPlaying) {
-                live.play()
+            } else if (live.playWhenReady) {
+                live.play() // R11-7：实时意图，转码期间用户暂停后不再擅自出声
             } else {
-                live.pause() // R8-6：转码期间用户已暂停 → 恢复后不擅自出声
+                live.pause()
             }
             sink.recastCurrentIfCasting()
         }

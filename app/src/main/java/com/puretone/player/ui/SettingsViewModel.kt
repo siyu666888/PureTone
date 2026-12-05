@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.puretone.player.data.settings.PureToneSettings
 import com.puretone.player.data.settings.SettingsRepository
 import com.puretone.player.playback.ApeTranscoder
+import com.puretone.player.playback.WidgetUpdatePort
 import com.puretone.player.widget.WidgetPinner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,15 +23,24 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val apeTranscoder: ApeTranscoder,
-    private val widgetPinner: WidgetPinner
+    private val widgetPinner: WidgetPinner,
+    // R11-2：小部件配色由 provideGlance 一次性快照生成，主题偏好落库后必须主动推
+    // 一次刷新，否则要等到下次播放/切歌才跟着变（updatePeriodMillis=0 无轮询）。
+    private val widgetUpdater: WidgetUpdatePort,
 ) : ViewModel() {
 
     val state: StateFlow<PureToneSettings> = settings.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PureToneSettings())
 
-    fun setThemeMode(mode: String) = viewModelScope.launch { settings.setThemeMode(mode) }
-    fun setAmoledBlack(enabled: Boolean) = viewModelScope.launch { settings.setAmoledBlack(enabled) }
-    fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settings.setDynamicColor(enabled) }
+    // 三个主题 setter 落库成功后统一请求小部件刷新（WidgetUpdater 自带 300ms 去抖）。
+    private fun persistTheme(block: suspend () -> Unit) = viewModelScope.launch {
+        block()
+        widgetUpdater.requestUpdate()
+    }
+
+    fun setThemeMode(mode: String) = persistTheme { settings.setThemeMode(mode) }
+    fun setAmoledBlack(enabled: Boolean) = persistTheme { settings.setAmoledBlack(enabled) }
+    fun setDynamicColor(enabled: Boolean) = persistTheme { settings.setDynamicColor(enabled) }
     fun setGapless(enabled: Boolean) = viewModelScope.launch { settings.setGapless(enabled) }
     fun setPlaybackSpeed(speed: Float) = viewModelScope.launch { settings.setPlaybackSpeed(speed) }
     fun setResumeOnStart(enabled: Boolean) = viewModelScope.launch { settings.setResumeOnStart(enabled) }

@@ -1,5 +1,6 @@
 package com.puretone.player.playback.cast
 
+import kotlinx.coroutines.CancellationException
 import java.io.File
 
 /**
@@ -45,10 +46,16 @@ class CastFilePreparer(
             return Result.Ready(source, transcoded = false)
         }
 
-        // runCatching 兜住转码回调的任意异常（协程取消属于 CancellationException，
-        // 会正常向上传播，不被吞掉——这是刻意的：取消不是失败）
-        val wav = runCatching { transcodeToWav(songId, path) }.getOrNull()
-            ?: return Result.Failed("该格式需转码后才能投屏，转码失败")
+        // R11-3：取消不是失败，必须原样上抛。旧实现用 runCatching 兜任意 Throwable，
+        // 把 CancellationException 吞成 null 并返回 Result.Failed，上游 epoch 未变时
+        // 会把已取消的投送继续走 SOAP，注释声称的「取消正常传播」与实际相反。
+        val wav = try {
+            transcodeToWav(songId, path)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            return Result.Failed("该格式需转码后才能投屏，转码失败")
+        } ?: return Result.Failed("该格式需转码后才能投屏，转码失败")
 
         // 转码层契约要求返回完整文件，这里再做一次存在性校验：宁可报错，
         // 也不要把不存在的路径写进 DLNA 的 DIDL-Lite（渲染器会静默黑屏）

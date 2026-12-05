@@ -237,4 +237,18 @@ class PosterRendererTest {
         )))
         assertFalse(isTimeBarEmpty(emptyList()))
     }
+
+    @Test
+    fun `R11-16 折行末行截断不得拆开 emoji 代理对`() {
+        // 每个 Char 宽 10px；emoji 🎤 是代理对（2 Char=20px）。
+        // 第三行剩余 "ABC🎤XYZ" 在 maxW=50 下需截断，旧实现 dropLast(1)
+        // 会把代理对拆半产出孤立高代理。
+        val text = "第一行内容第二行内容ABC🎤XYZ"
+        val lines = PosterRenderer.wrapTextByWidth(text, 50f, charMeasure)
+        val last = lines.last()
+        assertTrue("末行须以省略号结尾", last.endsWith("…"))
+        for (c in last) {
+            assertFalse("末行不得含孤立代理对字符", Character.isSurrogate(c))
+        }
+    }
 }

@@ -378,8 +378,7 @@ class PlaybackManager @Inject constructor(
         gate = gate,
         apeResolver = apeResolver,
         queueOrchestrator = queueOrchestrator,
-        scope = scope,
-        stop = { this@PlaybackManager.stop() }
+        scope = scope
     )
 
     /**

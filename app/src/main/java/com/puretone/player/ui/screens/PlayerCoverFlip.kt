@@ -491,10 +491,13 @@ internal fun LyricsFace(
                 }
             }
         }
-        // 当前行变化时平滑滚动到该行中心；处于手动浏览窗口内则不打断
+        // 当前行变化时平滑滚动到该行中心；处于手动浏览窗口内则等到窗口结束再补一次
+        // R11-9：旧实现在窗口内直接 return，若窗口内切句（effect 重启仍 return），
+        // 窗口结束后再无触发点，高亮行会停在用户手动滚到的位置直到下一句。
         LaunchedEffect(currentIndex, areaHeightPx) {
             if (currentIndex < 0) return@LaunchedEffect
-            if (android.os.SystemClock.uptimeMillis() < userScrollPauseUntil) return@LaunchedEffect
+            val waitMs = userScrollPauseUntil - android.os.SystemClock.uptimeMillis()
+            if (waitMs > 0L) delay(waitMs)
             listState.animateScrollToItem(currentIndex)
         }
 

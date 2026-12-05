@@ -157,14 +157,15 @@ class MultiChannelLyricsProvider @Inject constructor(
         }
 
         // 3) LRCLIB（精确 + 搜索兜底）
+        // R11-12：命中方式随本次结果一起返回，不再读单例 lastMatch（并发错配）
         attempted.add(Channel.LRCLIB_EXACT)
-        lrcLibProvider.fetch(artist, title, durationMs)?.let {
-            val hit = when (lrcLibProvider.lastMatch) {
+        lrcLibProvider.fetchWithMatch(artist, title, durationMs)?.let { hit ->
+            val channel = when (hit.match) {
                 LrcLibLyricsProvider.Match.EXACT -> Channel.LRCLIB_EXACT
                 else -> Channel.LRCLIB_SEARCH
             }
-            attemptLog.record(hit, attempted)
-            return it
+            attemptLog.record(channel, attempted)
+            return hit.lrc
         }
         attempted.add(Channel.LRCLIB_SEARCH)
 

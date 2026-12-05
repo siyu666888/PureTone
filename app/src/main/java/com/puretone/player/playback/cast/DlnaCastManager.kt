@@ -368,9 +368,12 @@ class DlnaCastManager @Inject constructor(
         val prepared = try {
             preparer.prepare(songId, path)
         } finally {
-            // 无论成功/失败/被取消都要撤掉「准备中」；若此刻状态已被 stopCast 整体
-            // 重置，这里写 false 也无副作用
-            if (needsTranscode) _state.update { it.copy(isPreparing = false) }
+            // R11-4：撤「准备中」必须带 epoch 校验。停投 A 后立刻改投 B（同需转码），
+            // B 已置 isPreparing=true；A 的 finally 若无条件写 false，会把 B 的
+            // 转码态提前清掉。与紧随其后的 castSong 代次判据保持同一口径。
+            if (shouldClearPreparing(needsTranscode, epoch, castEpoch.get())) {
+                _state.update { it.copy(isPreparing = false) }
+            }
         }
 
         if (epoch != castEpoch.get()) {
@@ -836,6 +839,11 @@ class DlnaCastManager @Inject constructor(
             // 本轮取流时刻不受「每条投送最多 8 条 http-fetch 日志」的上限影响：
             // 供建立确认与曲中 STOPPED 的窗口顺延使用（见 CastStopPolicy）。
             val fetchMs = httpServer.lastSuccessfulFetchMs()
+            // R11-5：取流时刻每圈都镜像进 CastState，不再只在 SOAP 有回包时写。
+            // 曲中 STOPPED 电视重连取流、但控制服务重启期间 transportState() 为 null
+            // 时，确认窗口（CastQueueCoordinator / CastStopPolicy）必须看到新鲜值，
+            // 否则 2.5s 后误判真中断、整套重投打断重连。
+            mirrorLastFetchMs(fetchMs)
             refreshEstablishment(pollNowMs, fetchMs, client)
             // 取流空窗诊断：未建立时按档位采样，PAUSED 跳变时再单独记一条。
             val st = _state.value
@@ -932,13 +940,21 @@ class DlnaCastManager @Inject constructor(
                         playbackState = mapped,
                         progressMs = position?.first ?: 0L,
                         durationMs = position?.second ?: 0L,
-                        hasProgressInfo = position != null,
-                        lastFetchMs = fetchMs
+                        hasProgressInfo = position != null
+                        // R11-5：lastFetchMs 已在本轮循环开头统一镜像，此处不再重复写
                     )
                 }
             }
             delay(1_000)
         }
+    }
+
+    /**
+     * R11-5：把本轮取流时刻镜像进 CastState（仅在值变化时更新避免无谓重组）。
+     * 抽成独立方法以免 pollOwnTransport 认知复杂度越过 detekt 阈值 30。
+     */
+    private fun mirrorLastFetchMs(fetchMs: Long) {
+        _state.update { if (shouldMirrorFetch(it.lastFetchMs, fetchMs)) it.copy(lastFetchMs = fetchMs) else it }
     }
 
     /** 库通道的状态轮询（原实现，保持不变） */
@@ -1043,6 +1059,22 @@ class DlnaCastManager @Inject constructor(
 
     companion object {
         private const val TAG = "DlnaCastManager"
+
+        /**
+         * R11-4：投标准备态的 finally 清理判据。停投 A 后立刻改投 B（同需转码）时，
+         * A 的 epoch 已过期，不得把 B 刚置起的 isPreparing 清掉。
+         */
+        internal fun shouldClearPreparing(
+            needsTranscode: Boolean,
+            epoch: Long,
+            currentEpoch: Long,
+        ): Boolean = needsTranscode && epoch == currentEpoch
+
+        /**
+         * R11-5：取流时刻镜像判据。仅在值变化时写回，避免 1Hz 无谓重组；
+         * SOAP 无回包（transportState=null）时同样要写——重连窗口依赖新鲜值。
+         */
+        internal fun shouldMirrorFetch(lastMs: Long, fetchMs: Long): Boolean = lastMs != fetchMs
 
         /**
          * 判定失联前的静默宽限期（毫秒）。

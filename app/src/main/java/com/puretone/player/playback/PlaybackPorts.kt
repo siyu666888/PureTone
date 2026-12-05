@@ -34,8 +34,13 @@ internal interface AudioFocusPort {
     fun onIsPlayingChanged(isPlaying: Boolean)
 }
 
-/** 桌面小部件更新端口 */
-internal interface WidgetUpdatePort {
+/**
+ * 桌面小部件更新端口。
+ *
+ * R11-2：public 可见性——SettingsViewModel 是 public ViewModel，构造参数不能
+ * 暴露 internal 类型（Kotlin 红线）；端口本身只是单一方法契约，public 化无风险。
+ */
+interface WidgetUpdatePort {
     fun requestUpdate()
 }
 

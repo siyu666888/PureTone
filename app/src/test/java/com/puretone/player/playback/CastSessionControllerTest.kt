@@ -794,4 +794,12 @@ class CastSessionControllerTest {
         assertFalse(harness.timeline.contains("next"))
         harness.subject.unbind()
     }
+
+    @Test
+    fun `R11-10 中断恢复观察窗只认同一用户会话`() {
+        // 中断自动重投不改 sessionSeq；用户断开→立刻重投同曲会递增，
+        // 旧协程醒来必须据此放弃 seek，避免把旧进度写到新会话。
+        assertTrue(CastSessionController.isSameCastSession(5L, 5L))
+        assertFalse(CastSessionController.isSameCastSession(6L, 5L))
+    }
 }
