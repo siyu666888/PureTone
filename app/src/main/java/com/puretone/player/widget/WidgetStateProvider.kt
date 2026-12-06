@@ -150,10 +150,23 @@ class WidgetStateProvider @Inject constructor(
     }
 }
 
-/** 主题设置 → 小部件配色；SYSTEM 跟随系统夜间模式 */
-fun resolvePalette(s: PureToneSettings, systemNight: Boolean): WidgetPalette = when (s.themeMode) {
-    PureToneSettings.THEME_BLACK -> WidgetPalette.Black
-    PureToneSettings.THEME_DARK -> WidgetPalette.Dark
-    PureToneSettings.THEME_LIGHT -> WidgetPalette.Light
-    else -> if (systemNight) WidgetPalette.Dark else WidgetPalette.Light
+/**
+ * 主题设置 → 小部件配色；SYSTEM 跟随系统夜间模式。
+ *
+ * R12-7：与 `PureToneTheme` / `ReportFormat.effectivePosterTheme` 同源——纯黑既可由
+ * THEME_BLACK 触发，也可由 DARK/SYSTEM(深色) + amoledBlack 触发。R11-2 已为
+ * setAmoledBlack 接了刷新，这里若不消费该开关，刷新就是零视觉变化的空转。
+ */
+fun resolvePalette(s: PureToneSettings, systemNight: Boolean): WidgetPalette {
+    val dark = when (s.themeMode) {
+        PureToneSettings.THEME_LIGHT -> false
+        PureToneSettings.THEME_DARK, PureToneSettings.THEME_BLACK -> true
+        else -> systemNight // SYSTEM 及未知值
+    }
+    val useBlack = s.amoledBlack || s.themeMode == PureToneSettings.THEME_BLACK
+    return when {
+        dark && useBlack -> WidgetPalette.Black
+        dark -> WidgetPalette.Dark
+        else -> WidgetPalette.Light
+    }
 }

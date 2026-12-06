@@ -65,34 +65,34 @@ class LocalLyricsProvider @Inject constructor(
      */
     private fun embedded(audioPath: String, durationMs: Long): String? {
         val raw = embeddedReader.read(audioPath) ?: return null
-        return normalize(raw, durationMs).takeIf { it.isNotBlank() }
-    }
-
-    /**
-     * 规范化歌词文本：带时间戳的原样返回；纯文本按时长均排为伪 LRC。
-     *
-     * 与 [LrcLibLyricsProvider.plainToLrc] 同策略，但这里不重复依赖那个类的
-     * 私有方法（它是 private），故独立实现一份极简版。
-     */
-    private fun normalize(text: String, durationMs: Long): String {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return ""
-        // 已含时间戳标记 → 原样返回
-        if (trimmed.contains('[') && trimmed.lines().any { LRC_TIMESTAMP.matches(it.trim()) }) {
-            return trimmed
-        }
-        val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isEmpty()) return ""
-        val perLine = if (durationMs > 0) durationMs / lines.size else 3500L
-        return buildString {
-            lines.forEachIndexed { i, line ->
-                append('[').append(LrcParser.formatTime(i * perLine)).append(']').append(line).append('\n')
-            }
-        }
-    }
-
-    companion object {
-        /** 形如 `[mm:ss.xx]` / `[mm:ss:xx]` / `[mm:ss]` 的时间戳 */
-        private val LRC_TIMESTAMP = Regex("""^\[((\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?)\]""")
+        return normalizeEmbeddedLyrics(raw, durationMs).takeIf { it.isNotBlank() }
     }
 }
+
+/**
+ * 规范化内嵌歌词文本：带时间戳的原样返回；纯文本按时长均排为伪 LRC。
+ *
+ * 与 [LrcLibLyricsProvider.plainToLrc] 同策略，但这里不重复依赖那个类的
+ * 私有方法（它是 private），故独立实现一份极简版。抽为顶层 internal 函数是为了
+ * 让 R12-2 的 SYLT 时间戳判定能被纯 JVM 单测直接锁定。
+ */
+internal fun normalizeEmbeddedLyrics(text: String, durationMs: Long): String {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return ""
+    // R12-2：SYLT 行形如 `[00:01.00]第一行`，时间戳后面还有正文。
+    // `Regex.matches()` 要求整行完全匹配，必须用 containsMatchIn 只判行首。
+    if (trimmed.contains('[') && trimmed.lines().any { LRC_TIMESTAMP.containsMatchIn(it.trim()) }) {
+        return trimmed
+    }
+    val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    if (lines.isEmpty()) return ""
+    val perLine = if (durationMs > 0) durationMs / lines.size else 3500L
+    return buildString {
+        lines.forEachIndexed { i, line ->
+            append('[').append(LrcParser.formatTime(i * perLine)).append(']').append(line).append('\n')
+        }
+    }
+}
+
+/** 形如 `[mm:ss.xx]` / `[mm:ss:xx]` / `[mm:ss]` 的时间戳（只匹配行首） */
+private val LRC_TIMESTAMP = Regex("""^\[((\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?)\]""")

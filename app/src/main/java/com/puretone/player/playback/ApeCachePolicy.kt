@@ -15,6 +15,12 @@ data class ApeCachePolicy(
      * 按文件数计上限（旧实现 100 个）在长曲/无损现场录音下可到数 GB，撑爆 cacheDir。
      */
     val maxBytes: Long = DEFAULT_MAX_BYTES,
+    /**
+     * R12-11：淘汰时额外保护的最近使用 WAV 数量（在本次 target 之外）。
+     * 默认 2：正在播放的曲目的 WAV 通常是「本次 target 之外最近被 touch 过的」一份，
+     * 极端小容量下也不该被下一首转码的 LRU 淘汰。默认 2GB 额度下不触发淘汰。
+     */
+    val keepRecentWavCount: Int = 2,
 ) {
     companion object {
         const val DEFAULT_MAX_BYTES = 2L * 1024 * 1024 * 1024

@@ -145,11 +145,20 @@ class ApeTranscoder @Inject constructor(
         // 仅 WAV 参与 LRU 与字节统计；指纹元文件（.meta）与临时文件（.tmp）是簿记，
         // 不计入额度、不参与淘汰（P2-15 引入 .meta 后必须排除，否则会挤掉真实缓存）。
         // 被淘汰的 WAV 一并删除其 .meta，避免遗留孤儿元文件。
+        val all = cacheDir.listFiles()
+            ?.filter { it.isFile && it.extension == "wav" }
+            ?: return
         // R11-11：exclude 保护本次刚产出的 target（单文件超上限时也不能被淘汰）。
-        // LRU 只在其它缓存上生效；排除 target 后若总量已在上限内，不再淘汰旧缓存。
-        val files = cacheDir.listFiles()
-            ?.filter { it.isFile && it.extension == "wav" && it.absolutePath != exclude?.absolutePath }
-            ?.sortedBy { it.lastModified() } ?: return
+        // R12-11：额外保护最近使用的 N 份——正在播放的曲目刚被 ensureWav touch 过，
+        // 极端小 maxBytes 下不该被下一首转码的 LRU 删掉；默认 2GB 额度下不触发。
+        val protectedPaths = buildSet {
+            exclude?.absolutePath?.let(::add)
+            all.sortedByDescending { it.lastModified() }
+                .take(cachePolicy.keepRecentWavCount.coerceAtLeast(0))
+                .forEach { add(it.absolutePath) }
+        }
+        val files = all.filterNot { it.absolutePath in protectedPaths }
+            .sortedBy { it.lastModified() }
         var total = files.sumOf { it.length() }
         if (total <= cachePolicy.maxBytes) return
         for (f in files) {

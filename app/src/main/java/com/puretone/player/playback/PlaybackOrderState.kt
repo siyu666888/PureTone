@@ -23,6 +23,17 @@ internal object PlaybackOrderState {
         RepeatMode.ONE -> Player.REPEAT_MODE_ONE
     }
 
+    /**
+     * R12-4：Media3 repeatMode → UI 三态。系统媒体控件（通知栏/锁屏/车机）下发
+     * `setRepeatMode` 时经 [PlaybackService.SessionCommandRouter] 回到编排层，
+     * 必须映射回 UI 值才能更新 uiState 并写 DataStore（未知值保守归 OFF）。
+     */
+    fun uiRepeatModeOf(playerRepeatMode: Int): RepeatMode = when (playerRepeatMode) {
+        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+        Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+        else -> RepeatMode.OFF
+    }
+
     /** 倍速钳制：与设置入口同一边界，防止异常持久化值灌给引擎 */
     fun normalizedSpeed(speed: Float): Float = speed.coerceIn(0.25f, 3.0f)
 }

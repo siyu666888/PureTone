@@ -1,6 +1,7 @@
 package com.puretone.player.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -59,5 +60,30 @@ class PlaybackErrorRecoveryTest {
         )
         assertEquals(FailureAction.GIVE_UP, action)
         assertEquals(false, action.needsResume)
+    }
+
+    // ---------- R12-3：失败恢复必须尊重实时播放意图 ----------
+
+    @Test
+    fun `转码期间用户暂停后失败续播不得自动出声`() {
+        assertFalse(
+            "PlayNext 恢复动作在 playWhenReady=false 时不得 play",
+            PlaybackErrorHandler.resumesAfterFailure(FailureAction.PLAY_NEXT, playWhenReady = false)
+        )
+        assertFalse(
+            "回绕恢复动作在 playWhenReady=false 时不得 play",
+            PlaybackErrorHandler.resumesAfterFailure(FailureAction.WRAP_AND_PLAY, playWhenReady = false)
+        )
+    }
+
+    @Test
+    fun `非APE错误路径保持暂停时仍继续播`() {
+        assertTrue(
+            PlaybackErrorHandler.resumesAfterFailure(FailureAction.PLAY_NEXT, playWhenReady = true)
+        )
+        assertFalse(
+            "GIVE_UP/PAUSE 从不自动出声",
+            PlaybackErrorHandler.resumesAfterFailure(FailureAction.GIVE_UP, playWhenReady = true)
+        )
     }
 }

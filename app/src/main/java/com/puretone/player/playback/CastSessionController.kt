@@ -511,14 +511,18 @@ internal class CastSessionController(
      * 保护窗自然过期；若刷新它，窗口会被反复续上、在同一轮里多次进本分支）。
      *
      * 恢复协程跨越两个 delay（观察窗 800ms + 降级重投 800ms），期间用户可能切歌或结束
-     * 投屏：入口记下代次与当前曲目，醒来后只在同一轮、同一首上继续，绝不把旧曲的
-     * 中断位置 seek 到新曲（R4-2）。降级路径的 [recastCurrent] 会自增 pushGeneration，
-     * 故第二段 delay 只按「曲目未变 + 仍在投屏」守护，不再比对入口代次。
+     * 投屏：入口记下代次、当前曲目与会话指纹，醒来后只在同一轮、同一首、同一用户会话上
+     * 继续，绝不把旧曲的中断位置 seek 到新曲（R4-2 / R11-10）。降级路径的
+     * [recastCurrent] 会自增 pushGeneration，故第二段不再比对入口代次，但仍须比对
+     * `sessionSeq`——「断开→立刻同曲重投」不会改曲目，只有会话指纹会变（R12-5）。
      */
     override fun onCastInterruptedSeekRecover(progressMs: Long) {
         CastNetworkLog.log("cast-interrupted-seek-recover progress=${progressMs}ms")
         val generation = dlnaCast.state.value.pushGeneration
         val songId = uiState.value.currentSongId
+        // R12-5：R11-10 的会话指纹此前只加在 onCastInterrupted；本路径两段观察窗
+        // 同样会被「断开→立刻同曲重投」穿越，必须一并锁定同一用户会话。
+        val session = sessionSeq.get()
         uiState.update { it.copy(error = SEEK_RECOVER_NOTICE) }
         scope.launch {
             if (!dlnaCast.state.value.isCasting) return@launch
@@ -526,10 +530,12 @@ internal class CastSessionController(
             delay(SEEK_RECOVER_OBSERVE_MS)
             val st = dlnaCast.state.value
             val songChanged = uiState.value.currentSongId != songId
-            if (!st.isCasting || st.pushGeneration != generation || songChanged) {
+            val sessionChanged = !isSameCastSession(sessionSeq.get(), session)
+            if (!st.isCasting || st.pushGeneration != generation || songChanged || sessionChanged) {
                 CastNetworkLog.log(
                     "cast-interrupted-seek-recover canceled casting=${st.isCasting} " +
-                        "gen=${st.pushGeneration} songChanged=$songChanged"
+                        "gen=${st.pushGeneration} songChanged=$songChanged " +
+                        "session=$session currentSession=${sessionSeq.get()}"
                 )
                 return@launch
             }
@@ -547,10 +553,12 @@ internal class CastSessionController(
             delay(RECAST_SEEK_DELAY_MS)
             val st2 = dlnaCast.state.value
             val songChangedAfterRecast = uiState.value.currentSongId != songId
-            if (!st2.isCasting || songChangedAfterRecast) {
+            val sessionChangedAfterRecast = !isSameCastSession(sessionSeq.get(), session)
+            if (!st2.isCasting || songChangedAfterRecast || sessionChangedAfterRecast) {
                 CastNetworkLog.log(
                     "cast-interrupted-seek-recover canceled before-seek " +
-                        "casting=${st2.isCasting} songChanged=$songChangedAfterRecast"
+                        "casting=${st2.isCasting} songChanged=$songChangedAfterRecast " +
+                        "session=$session currentSession=${sessionSeq.get()}"
                 )
                 return@launch
             }

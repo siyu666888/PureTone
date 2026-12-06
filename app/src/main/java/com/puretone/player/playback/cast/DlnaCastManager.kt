@@ -9,12 +9,14 @@ import com.yinnho.upnpcast.CastOptions
 import com.yinnho.upnpcast.DLNACast
 import com.yinnho.upnpcast.DLNACast.Device
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -330,6 +332,13 @@ class DlnaCastManager @Inject constructor(
         // 起播缓冲的一帧 PAUSED 由 CastPlayStatePolicy 的 2s 去抖过滤，不需要再借命令
         // 宽限；STOPPED 则必须立即采信，那是曲末推进的唯一信号。详见 onCastSucceeded。
         val needsTranscode = CastSourcePolicy.requiresTranscode(path)
+        // R12-1：新一轮投送开始时，旧轮遗留的「准备中」标记必须清掉；只有本轮确实
+        // 需要转码才重新置起。反向场景（A 转码中改投 B 直投且 B 失败）此前会让旧
+        // 标记永久残留：B 的 else 分支不清、A 的 finally 因 epoch 过期也不清，
+        // 结果 UI 锁在转码态、首投失败也不恢复本地播放。
+        if (shouldResetStalePreparing(_state.value.isPreparing, needsTranscode)) {
+            _state.update { it.copy(isPreparing = false) }
+        }
 
         if (needsTranscode) {
             // 先把目标设备写进状态：转码可能数十秒，UI 需要「正在为投屏转码…」，
@@ -481,14 +490,18 @@ class DlnaCastManager @Inject constructor(
         upnpClass: String,
         epoch: Long
     ): String? {
-        val error = runCatching {
+        // R12-8：库通道 castLocalFile 是 suspend 调用，runCatching 会把它抛出的
+        // CancellationException 吞成失败字符串。用统一守卫显式重抛取消，并在调用
+        // 前后 ensureActive——与 dispatch()/refreshEstablishment() 的取消口径一致。
+        val outcome = runLibraryCast {
             DLNACast.castLocalFile(
                 target.absolutePath,
                 device,
                 title,
                 CastOptions(mimeType = mimeType, upnpClass = upnpClass)
             )
-        }.exceptionOrNull()
+        }
+        val error = outcome.exceptionOrNull()
         if (error == null) {
             engine = CastEngine.LIBRARY
             transport = null
@@ -1061,6 +1074,26 @@ class DlnaCastManager @Inject constructor(
         private const val TAG = "DlnaCastManager"
 
         /**
+         * R12-8：库通道 suspend 投送的取消守卫。
+         *
+         * 调用前后各 `ensureActive()`；回调内部抛出的 [CancellationException]
+         * 原样上抛，其余 Throwable 收敛为失败结果，
+         * 由调用方按既有 cast-fail 口径写诊断与回退自有通道。
+         */
+        internal suspend fun <T> runLibraryCast(block: suspend () -> T): Result<T> {
+            currentCoroutineContext().ensureActive()
+            return try {
+                val value = block()
+                currentCoroutineContext().ensureActive()
+                Result.success(value)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+
+        /**
          * R11-4：投标准备态的 finally 清理判据。停投 A 后立刻改投 B（同需转码）时，
          * A 的 epoch 已过期，不得把 B 刚置起的 isPreparing 清掉。
          */
@@ -1069,6 +1102,17 @@ class DlnaCastManager @Inject constructor(
             epoch: Long,
             currentEpoch: Long,
         ): Boolean = needsTranscode && epoch == currentEpoch
+
+        /**
+         * R12-1：新一轮投送开始时是否要清掉上一轮遗留的「准备中」标记。
+         *
+         * 只有「旧标记为 true 且本轮不需要转码」才清；本轮仍需转码时保留 true，
+         * 让 UI 继续显示正在为本轮目标转码（A 的 finally 已有 epoch 守护，不会误清）。
+         */
+        internal fun shouldResetStalePreparing(
+            wasPreparing: Boolean,
+            needsTranscode: Boolean,
+        ): Boolean = wasPreparing && !needsTranscode
 
         /**
          * R11-5：取流时刻镜像判据。仅在值变化时写回，避免 1Hz 无谓重组；

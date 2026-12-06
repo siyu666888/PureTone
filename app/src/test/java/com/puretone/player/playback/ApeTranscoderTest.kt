@@ -143,7 +143,13 @@ class ApeTranscoderTest {
         // 每个产物约 60 字节，上限 100 字节：R11-11 后 LRU 排除本次 target，
         // 第三个转完时旧的两个合计 120 > 100，必然淘汰其中最久未用的 1 号。
         val fake = FakeTranscoder(payloadBytes = 60)
-        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 100))
+        // R12-11 默认保护最近 1 份 WAV；旧 LRU 断言要继续验证「最久未用被淘汰」，
+        // 故把额外保护数设为 1（只保护本次 target）。
+        val transcoder = ApeTranscoder(
+            context,
+            fake,
+            ApeCachePolicy(maxBytes = 100, keepRecentWavCount = 1)
+        )
 
         // 时间戳需严格递增，否则 LRU 排序不稳定（文件系统精度差异）
         transcoder.ensureWav(1, newSourceFile(1).absolutePath)
@@ -166,7 +172,13 @@ class ApeTranscoderTest {
         // 上限 10 字节、产物 100 字节：旧实现删完其他文件仍超限，会把刚产出的
         // target 自己也删掉，ensureWav 返回不存在的 File → 该曲缓存永久不可用。
         val fake = FakeTranscoder(payloadBytes = 100)
-        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 10))
+        // R12-11 起默认额外保护最近 1 份 WAV；这里把保护数设为 0 之外的 1，
+        // 只保护本次 target，保留 R11-11「旧缓存仍应被淘汰」的原断言语义。
+        val transcoder = ApeTranscoder(
+            context,
+            fake,
+            ApeCachePolicy(maxBytes = 10, keepRecentWavCount = 1)
+        )
         transcoder.ensureWav(1, newSourceFile(1).absolutePath)
         val target = transcoder.ensureWav(2, newSourceFile(2).absolutePath)
 
@@ -176,10 +188,32 @@ class ApeTranscoderTest {
     }
 
     @Test
+    fun `R12-11 极端小容量下最近正在播放的WAV不得被下一首转码淘汰`() = runTest {
+        // 默认 keepRecentWavCount=2：本次 target 之外，还保护最近一份（通常是正在播放的曲目）。
+        val fake = FakeTranscoder(payloadBytes = 100)
+        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 10))
+
+        transcoder.ensureWav(1, newSourceFile(1).absolutePath)
+        val latest = transcoder.ensureWav(2, newSourceFile(2).absolutePath)
+
+        assertNotNull("本次 target 必须可用", latest)
+        assertTrue("本次 target 应存在", latest!!.exists())
+        assertTrue(
+            "正在播放的最近一份 WAV 不得因下一首转码被 LRU 删除",
+            File(cacheDir, "ape_1.wav").exists()
+        )
+    }
+
+    @Test
     fun `命中缓存会刷新 LRU 位置，避免刚听过的歌被淘汰`() = runTest {
         // R11-11：LRU 排除本次 target，故旧缓存合计需超过上限（60+60=120 > 100）
         val fake = FakeTranscoder(payloadBytes = 60)
-        val transcoder = ApeTranscoder(context, fake, ApeCachePolicy(maxBytes = 100))
+        // 同上：锁定「最久未用被淘汰」时只保护本次 target，不受 R12-11 最近一份保护影响。
+        val transcoder = ApeTranscoder(
+            context,
+            fake,
+            ApeCachePolicy(maxBytes = 100, keepRecentWavCount = 1)
+        )
         val source1 = newSourceFile(1)
 
         transcoder.ensureWav(1, source1.absolutePath)

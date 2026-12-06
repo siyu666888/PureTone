@@ -97,6 +97,12 @@ internal class CastQueueCoordinator(
     private val castState: StateFlow<CastState>,
     private val queueInfo: () -> CastQueueInfo,
     private val sink: CastQueueSink,
+    /**
+     * R12-9：当前曲目 id。用于区分「同曲重投」（pushGeneration 也会自增）与
+     * 真正换曲——只有换曲才复位同位置中断计数，避免新曲首次中断被误判死循环。
+     * 默认 null 保持老测试/边界调用方沿用「不按曲目复位」的旧语义。
+     */
+    private val currentSongIdProvider: () -> Long? = { null },
     /** 墙钟注入：终止态确认窗口要能用虚拟时间单测驱动 */
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
     private val confirmMs: Long = CastStopPolicy.CONFIRM_MS,
@@ -186,6 +192,9 @@ internal class CastQueueCoordinator(
     /** 连续在同一位置触发曲中停止重投的次数（见 [MAX_CONSECUTIVE_INTERRUPT]） */
     private var consecutiveInterrupt: Int = 0
 
+    /** R12-9：上述同位置计数归属的曲目；换曲时复位，同曲重投时保留 */
+    private var interruptSongId: Long? = null
+
     /** 开始监听投屏状态（幂等） */
     fun start() {
         if (job != null) return
@@ -205,6 +214,7 @@ internal class CastQueueCoordinator(
         ignorePlayingThisRound = false
         lastInterruptPosMs = -1L
         consecutiveInterrupt = 0
+        interruptSongId = null
         clearPendingStop()
     }
 
@@ -271,6 +281,16 @@ internal class CastQueueCoordinator(
      */
     private fun onInterruptConfirmed(progressMs: Long, seekRecover: Boolean) {
         playingSeen = false
+        // R12-9：按曲目而不是投送代次判断计数归属。中断重投同曲也会自增代次，
+        // 若按代次清零会撤销 R4-3 的同位置保护；真正换曲才需要从头计数。
+        val songId = currentSongIdProvider()
+        if (songId != null) {
+            if (interruptSongId != songId) {
+                lastInterruptPosMs = -1L
+                consecutiveInterrupt = 0
+            }
+            interruptSongId = songId
+        }
         val sameSpot = lastInterruptPosMs >= 0L &&
             abs(progressMs - lastInterruptPosMs) < SAME_SPOT_TOLERANCE_MS
         consecutiveInterrupt = if (sameSpot) consecutiveInterrupt + 1 else 1

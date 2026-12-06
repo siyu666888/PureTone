@@ -419,6 +419,7 @@ class PlaybackManager @Inject constructor(
         castState = dlnaCast.state,
         queueInfo = { buildCastQueueInfo() },
         sink = cast,
+        currentSongIdProvider = { uiState.value.currentSongId },
         log = { CastNetworkLog.log(it) }
     )
 
