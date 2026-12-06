@@ -7,15 +7,17 @@
   targetCellWidth/Height 自 API 31 起定义桌面默认网格尺寸（4×2）。minSdk 26 下 lint
   判为 UnusedAttribute，但删掉会让 Android 12+ 回退到按 minWidth 估算，故保留属性，
   并在根元素用 tools:ignore 就地豁免（比冻结在 baseline 里更可追溯）。
+  R12-6：48dp 控制键命中区后固定内容宽 = 封面 56 + 间隔 12 + 3×48 = 212dp，
+  旧的 180dp 最小宽会挤掉文字列并裁切「下一首」，故提升到 260dp。
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="UnusedAttribute"
     android:description="@string/app_widget_description"
     android:initialLayout="@layout/glance_default_loading_layout"
-    android:minWidth="180dp"
+    android:minWidth="260dp"
     android:minHeight="70dp"
-    android:minResizeWidth="180dp"
+    android:minResizeWidth="260dp"
     android:minResizeHeight="70dp"
     android:resizeMode="horizontal|vertical"
     android:targetCellWidth="4"

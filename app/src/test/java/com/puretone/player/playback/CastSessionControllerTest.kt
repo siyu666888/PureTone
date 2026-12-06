@@ -730,6 +730,35 @@ class CastSessionControllerTest {
         harness.subject.unbind()
     }
 
+    @Test
+    fun `seekRecover降级重投窗内断开并同曲重投则放弃旧进度`() = runTest {
+        val harness = Harness(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+        harness.castPort.state.value = CastState(
+            isCasting = true,
+            isEstablished = true,
+            playbackState = CastQueuePolicy.STATE_STOPPED
+        )
+        harness.uiState.value = PlaybackUiState(currentSongId = 1L)
+        harness.castPort.playRecovers = false
+
+        harness.subject.onCastInterruptedSeekRecover(28_000L)
+        advanceTimeBy(900L)
+        runCurrent()
+        assertTrue(harness.timeline.contains("recast-current"))
+
+        // 第二个观察窗内断开→立刻重投同一首：曲目标识与 isCasting 都不变，
+        // 只有 sessionSeq 变化；R12-5 要求旧协程据此放弃写回旧进度。
+        harness.subject.stopCast()
+        harness.subject.startCast(device(), song())
+        advanceTimeBy(900L)
+        runCurrent()
+        advanceUntilIdle()
+
+        assertFalse(harness.timeline.contains("seek-renderer:28000"))
+        assertFalse(harness.timeline.contains("optimistic"))
+        harness.subject.unbind()
+    }
+
     // ---------- 第 6 刀：既有 onCastInterrupted 的异步 seek 窗口守护 ----------
 
     @Test

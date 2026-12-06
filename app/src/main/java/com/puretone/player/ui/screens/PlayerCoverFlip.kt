@@ -494,7 +494,9 @@ internal fun LyricsFace(
         // 当前行变化时平滑滚动到该行中心；处于手动浏览窗口内则等到窗口结束再补一次
         // R11-9：旧实现在窗口内直接 return，若窗口内切句（effect 重启仍 return），
         // 窗口结束后再无触发点，高亮行会停在用户手动滚到的位置直到下一句。
-        LaunchedEffect(currentIndex, areaHeightPx) {
+        // R12-10：userScrollPauseUntil 必须作为 key。窗口内二次拖动会延长避让期，
+        // 若不重启 effect，第一次调度的 delay 到点仍会把用户第二次拖到的位置拽回。
+        LaunchedEffect(currentIndex, areaHeightPx, userScrollPauseUntil) {
             if (currentIndex < 0) return@LaunchedEffect
             val waitMs = userScrollPauseUntil - android.os.SystemClock.uptimeMillis()
             if (waitMs > 0L) delay(waitMs)

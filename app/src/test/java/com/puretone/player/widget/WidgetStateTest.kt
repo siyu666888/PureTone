@@ -86,6 +86,41 @@ class WidgetStateTest {
     }
 
     @Test
+    fun `深色模式下开启AMOLED纯黑小部件也要变纯黑`() {
+        assertSame(
+            WidgetPalette.Black,
+            resolvePalette(
+                PureToneSettings(themeMode = PureToneSettings.THEME_DARK, amoledBlack = true),
+                systemNight = false
+            )
+        )
+    }
+
+    @Test
+    fun `跟随系统深色时开启AMOLED纯黑同样生效`() {
+        assertSame(
+            WidgetPalette.Black,
+            resolvePalette(PureToneSettings(amoledBlack = true), systemNight = true)
+        )
+        // 系统浅色时 AMOLED 不应把 widget 变黑（与 App 主题口径一致）
+        assertSame(
+            WidgetPalette.Light,
+            resolvePalette(PureToneSettings(amoledBlack = true), systemNight = false)
+        )
+    }
+
+    @Test
+    fun `亮色模式显式开启AMOLED也不变纯黑`() {
+        assertSame(
+            WidgetPalette.Light,
+            resolvePalette(
+                PureToneSettings(themeMode = PureToneSettings.THEME_LIGHT, amoledBlack = true),
+                systemNight = true
+            )
+        )
+    }
+
+    @Test
     fun `三种配色的前景色与背景色互不相同`() {
         listOf(WidgetPalette.Light, WidgetPalette.Dark, WidgetPalette.Black).forEach { p ->
             assertTrue(p.background != Color.Transparent)

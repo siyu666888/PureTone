@@ -8,6 +8,8 @@ import android.os.Handler
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -59,7 +61,11 @@ class PlaybackService : MediaSessionService() {
             player = buildPlayer(rgProcessorA)
             playerB = buildPlayer(rgProcessorB)
 
-            session = MediaSession.Builder(this, player)
+            // R12-4：MediaSession 直接持有 ExoPlayer 时，通知栏/锁屏/车机的标准命令
+            // 会绕过 PlaybackManager，造成 uiState/DataStore 不同步，且投屏态下
+            // 系统播放键会去动本地播放器。用 ForwardingPlayer 只改写控制方法，
+            // 状态查询/监听器仍委托给原播放器（Media3 通知与 MediaSession 照常工作）。
+            session = MediaSession.Builder(this, SessionCommandRouter(player))
                 .setSessionActivity(sessionActivityIntent())
                 .setCallback(SessionCallback())   // P1-4：控制器白名单
                 .build()
@@ -153,6 +159,74 @@ class PlaybackService : MediaSessionService() {
             throw IllegalStateException("PlaybackService session not initialized (startup degraded)")
         }
         return session
+    }
+
+    /**
+     * R12-4：把系统媒体控件的控制命令全部导回编排层。
+     *
+     * ForwardingPlayer 的状态查询与监听器仍落在 [player] 上，只覆写会改变播放
+     * 状态的入口：播放/暂停、切歌、进度、循环/随机。这样系统入口与 App 内 UI
+     * 共用 [PlaybackManager] 单一入口，投屏态也不会被系统键误启本地播放器。
+     */
+    private inner class SessionCommandRouter(delegate: Player) : ForwardingPlayer(delegate) {
+        override fun play() {
+            playbackManager.play()
+        }
+
+        override fun pause() {
+            playbackManager.pause()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) playbackManager.play() else playbackManager.pause()
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+        override fun next() {
+            playbackManager.next()
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+        override fun seekToNextWindow() {
+            playbackManager.next()
+        }
+
+        override fun seekToNextMediaItem() {
+            playbackManager.next()
+        }
+
+        override fun seekToNext() {
+            playbackManager.next()
+        }
+
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+        override fun seekToPreviousWindow() {
+            playbackManager.previous()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            playbackManager.previous()
+        }
+
+        override fun seekToPrevious() {
+            playbackManager.previous()
+        }
+
+        override fun seekTo(positionMs: Long) {
+            playbackManager.seekTo(positionMs)
+        }
+
+        override fun seekToDefaultPosition() {
+            playbackManager.seekTo(0L)
+        }
+
+        override fun setRepeatMode(repeatMode: Int) {
+            playbackManager.setRepeatMode(PlaybackOrderState.uiRepeatModeOf(repeatMode))
+        }
+
+        override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+            playbackManager.setShuffle(shuffleModeEnabled)
+        }
     }
 
     /**

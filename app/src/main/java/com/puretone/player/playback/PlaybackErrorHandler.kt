@@ -54,6 +54,16 @@ internal class PlaybackErrorHandler(
             mediaItemCount > 0 && repeatMode != RepeatMode.OFF -> FailureAction.WRAP_AND_PLAY
             else -> FailureAction.PAUSE
         }
+
+        /**
+         * R12-3：失败恢复是否需要真正出声。APE 转码可挂起数十秒，期间用户按暂停后
+         * `playWhenReady=false`，失败续播到下一首也必须保持暂停（与成功分支 R11-7 同口径）。
+         * 非 APE 错误路径传 `resume=true` 保持既有「坏一首跳一首继续播」语义。
+         */
+        internal fun resumesAfterFailure(
+            action: FailureAction,
+            playWhenReady: Boolean,
+        ): Boolean = action.needsResume && playWhenReady
     }
 
     /** 处理一次播放错误（由 [PlaybackManager.onError] 转发） */
@@ -90,7 +100,8 @@ internal class PlaybackErrorHandler(
                     // 整条队列就此停住（退化成 v1.8.6 修复前的症状）。复用统一
                     // 自愈入口还能拿到连续失败计数与末尾按 repeatMode 回绕。
                     uiState.update { it.copy(error = "「${entry.title}」APE 转码失败，已跳过") }
-                    skipAfterPlaybackError(live, entry)
+                    // R12-3：失败分支同样要尊重转码期间的实时暂停意图
+                    skipAfterPlaybackError(live, entry, resume = live.playWhenReady)
                 }
             }
             return
@@ -108,7 +119,11 @@ internal class PlaybackErrorHandler(
      * 暂停但**保留队列**（用户还能手动挑别的歌），并在 UI 上留下错误文案。
      * 计数由 [onPlaying] 在真正播起来时归零。
      */
-    private fun skipAfterPlaybackError(p: ExoPlayer, failed: QueueEntry?) {
+    private fun skipAfterPlaybackError(
+        p: ExoPlayer,
+        failed: QueueEntry?,
+        resume: Boolean = true,
+    ) {
         consecutiveErrorSkips++
         PlaybackEventLog.record(
             "error-skip",
@@ -127,11 +142,14 @@ internal class PlaybackErrorHandler(
             consecutiveErrorSkips = 0
             PlaybackEventLog.record("error-give-up", "连续失败超过上限，暂停并保留队列")
         }
+        val shouldResume = resumesAfterFailure(action, resume)
         when (action) {
             FailureAction.PLAY_NEXT -> {
                 p.seekToNextMediaItem()
+                // prepare 仍要执行：ExoPlayer 出错后落 IDLE，必须先回到可播放态；
+                // 但播放/暂停按实时意图决定（R11-7 + R12-3 同口径）。
                 p.prepare()
-                p.play()
+                if (shouldResume) p.play() else p.pause()
             }
             // 已到队列末尾：列表循环（ALL / ONE，ONE 时 hasNext 恒 true 走不到这里）
             // 情况下回绕到第一首再试，否则正常结束。
@@ -139,7 +157,7 @@ internal class PlaybackErrorHandler(
                 val first = p.currentTimeline.getFirstWindowIndex(p.shuffleModeEnabled)
                 p.seekTo(if (first >= 0) first else 0, 0L)
                 p.prepare()
-                p.play()
+                if (shouldResume) p.play() else p.pause()
             }
             FailureAction.GIVE_UP, FailureAction.PAUSE -> p.pause()
         }

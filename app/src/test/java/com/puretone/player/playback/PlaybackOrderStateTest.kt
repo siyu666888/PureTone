@@ -28,6 +28,21 @@ class PlaybackOrderStateTest {
     }
 
     @Test
+    fun `系统媒体控件下发的repeatMode能映射回UI三态`() {
+        assertEquals(RepeatMode.OFF, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_OFF))
+        assertEquals(RepeatMode.ALL, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_ALL))
+        assertEquals(RepeatMode.ONE, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_ONE))
+        assertEquals(RepeatMode.OFF, PlaybackOrderState.uiRepeatModeOf(-1))
+    }
+
+    @Test
+    fun `循环模式映射往返一致`() {
+        RepeatMode.entries.forEach { mode ->
+            assertEquals(mode, PlaybackOrderState.uiRepeatModeOf(PlaybackOrderState.playerRepeatModeOf(mode)))
+        }
+    }
+
+    @Test
     fun `倍速上下界钳制与设置入口一致`() {
         assertEquals(0.25f, PlaybackOrderState.normalizedSpeed(0.01f))
         assertEquals(3.0f, PlaybackOrderState.normalizedSpeed(9.0f))
