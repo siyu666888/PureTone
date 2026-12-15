@@ -128,7 +128,17 @@ internal class QueueOrchestrator(
         live.prepare()
         // 投屏态不起播本地：这里只是重建「镜像队列」，出声的是随后重新投送的渲染器。
         // 否则手机与电视同时出声，且电视仍停在旧曲上。
-        if (dlnaCast.state.value.isCasting) live.pause() else if (autoPlay) live.play() else live.pause()
+        // R13-3：首曲是 APE 时 resolveUri 已挂起数十秒，期间用户可能按了暂停；此时
+        // 必须像 playAtIndex / 错误恢复那样重读实时 playWhenReady，不能沿用命令入参的
+        // autoPlay 快照覆盖暂停意图。非 APE 无挂起点，保留 autoPlay 语义（续播恢复
+        // 传 false 表示「重建队列但不自动播」，不应被残留的 playWhenReady 误改成起播）。
+        val shouldPlay = shouldPlayAfterQueueApply(
+            isCasting = dlnaCast.state.value.isCasting,
+            isApe = startSong.isApe,
+            livePlayWhenReady = live.playWhenReady,
+            autoPlay = autoPlay
+        )
+        if (shouldPlay) live.play() else live.pause()
         uiState.update {
             it.copy(
                 queue = entries,
@@ -355,6 +365,25 @@ internal class QueueOrchestrator(
             liveSongId: Long?,
             transcodedSongId: Long
         ): Boolean = isCurrentGeneration && liveSongId == transcodedSongId
+
+        /**
+         * R13-3：设置队列后是否本地起播（纯函数供单测锁定）。
+         *
+         * - 投屏态：绝不本地起播（渲染器出声，本地只是镜像队列）；
+         * - APE 首曲：resolveUri 挂起期间用户可能暂停，重读实时 playWhenReady，
+         *   不沿用 autoPlay 快照（与 playAtIndex / R12-3 错误恢复同口径）；
+         * - 非 APE：无挂起点，保留 autoPlay 语义（续播恢复传 false 表示只重建不播）。
+         */
+        internal fun shouldPlayAfterQueueApply(
+            isCasting: Boolean,
+            isApe: Boolean,
+            livePlayWhenReady: Boolean,
+            autoPlay: Boolean
+        ): Boolean = when {
+            isCasting -> false
+            isApe -> livePlayWhenReady
+            else -> autoPlay
+        }
     }
 }
 

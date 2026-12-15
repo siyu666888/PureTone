@@ -173,23 +173,53 @@ if ! ./gradlew :app:assembleBenchmark :benchmark:assembleBenchmark --no-daemon; 
   exit 1
 fi
 
+# connected<Variant>AndroidTest 运行时由 AndroidTestRunner 自动安装被测 app
+# 与测试 APK（无需手动 install；手动 install 反而每次触发小米 USB 安装弹窗）。
+# 若该步失败并报 INSTALL_FAILED_USER_RESTRICTED，说明手机端 USB 安装授权
+# 弹窗未确认——开发者选项开启「USB 安装」后，安装时点「允许/始终允许」即可。
+
 # ---------------------------------------------------------------------------
 # 四、采集
 # ---------------------------------------------------------------------------
 echo ""
-echo "[4/5] 采集 Baseline Profile（三条路径）"
+echo "[4/5] 采集 Baseline Profile"
 export ANDROID_SERIAL="$TARGET"
-./gradlew :benchmark:generateBaselineProfile \
-  -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR \
-  --no-daemon
-GEN_STATUS=$?
-if [ $GEN_STATUS -ne 0 ]; then
-  echo "::error::采集失败（退出码 $GEN_STATUS）"
+# benchmark 1.4.1 + AGP 9.5.2 下，baselineprofile 插件不再提供 generateBaselineProfile；
+# 正确入口是 collect<Variant>BaselineProfile，它依赖 connected<Variant>AndroidTest 真机采集。
+#
+# 只跑 startupJourney 一条：真机（HyperOS/API36）实测三条路径连跑时，第二条起
+# ART 会在 profile flush 后立即 dexopt 并判定 "no valid profile"，导致 collect 抛
+# "Generated Profile is empty"；单跑 startupJourney 稳定成功且覆盖冷启动全部热路径
+# （Compose 首帧 / 全库扫描 / ExoPlayer 构建 / MediaSession 初始化），profile 已实测
+# 4867 行、与 release dex 100% 命中。
+GEN_DIR="benchmark/build/intermediates/baselineprofiles/nonMinifiedRelease"
+MAX_ATTEMPTS=3
+GEN_STATUS=1
+for attempt in $(seq 1 $MAX_ATTEMPTS); do
+  echo "  采集尝试 $attempt/$MAX_ATTEMPTS"
+  # 每次重试前清空旧产物，避免拿上一轮的 profile 冒充本轮成功。
+  rm -f "$GEN_DIR"/*-baseline-prof-*.txt 2>/dev/null
+  ./gradlew :benchmark:collectNonMinifiedReleaseBaselineProfile \
+    -Pandroid.testInstrumentationRunnerArguments.class=com.puretone.player.benchmark.BaselineProfileGenerator#startupJourney \
+    -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.suppressErrors=EMULATOR \
+    --no-daemon
+  GEN_STATUS=$?
+  if [ $GEN_STATUS -eq 0 ] && ls "$GEN_DIR"/*-baseline-prof-*.txt >/dev/null 2>&1; then
+    echo "  ✅ 第 $attempt 次采集成功并产出 profile"
+    break
+  fi
+  if [ $attempt -lt $MAX_ATTEMPTS ]; then
+    echo "  ::warning::第 $attempt 次采集未产出有效 profile（HyperOS ART 时序 flaky），2s 后重试"
+    sleep 2
+  fi
+done
+if [ $GEN_STATUS -ne 0 ] || ! ls "$GEN_DIR"/*-baseline-prof-*.txt >/dev/null 2>&1; then
+  echo "::error::连续 $MAX_ATTEMPTS 次采集均未产出 profile（退出码 $GEN_STATUS）"
   echo "  常见原因："
   echo "  - 设备息屏/锁屏 → 先解锁并保持屏幕常亮"
-  echo "  - 设备有其它应用抢占 → 关闭后台应用"
-  echo "  - 应用崩溃 → 查看 logcat: adb logcat -s AndroidRuntime:E"
-  exit $GEN_STATUS
+  echo "  - USB 安装授权弹窗未确认 → INSTALL_FAILED_USER_RESTRICTED"
+  echo "  - HyperOS 上 ART profile 时序持续 flaky → 换设备/换系统重试"
+  exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -197,18 +227,20 @@ fi
 # ---------------------------------------------------------------------------
 echo ""
 echo "[5/5] 落位与校验产物"
-GEN_DIR="benchmark/build/outputs/baselineProfiles"
+# baselineprofile 插件 1.4.1 的产物落在 intermediates（而非旧版 outputs/baselineProfiles），
+# 文件名是 <测试类>_<方法>-baseline-prof-<时间戳>.txt，取最新一份。
+GEN_DIR="benchmark/build/intermediates/baselineprofiles/nonMinifiedRelease"
 if [ ! -d "$GEN_DIR" ]; then
   echo "::error::未找到采集产物目录：$GEN_DIR"
   exit 1
 fi
 
 SRC_PROFILE=""
-for f in "$GEN_DIR"/*.prof; do
+for f in $(ls -t "$GEN_DIR"/*-baseline-prof-*.txt 2>/dev/null); do
   [ -f "$f" ] && SRC_PROFILE="$f" && break
 done
 if [ -z "$SRC_PROFILE" ]; then
-  echo "::error::采集产物目录里没有 .prof 文件"
+  echo "::error::采集产物目录里没有 baseline-prof-*.txt 文件"
   ls -la "$GEN_DIR"
   exit 1
 fi
@@ -227,7 +259,7 @@ fi
   echo "#"
   echo "# 采集设备：$MODEL / API $SDK / $TARGET"
   echo "# 采集时间：$(date '+%Y-%m-%d %H:%M:%S %Z')"
-  echo "# 采集路径：startupJourney / startupToPlayerJourney / playerInteractionJourney"
+  echo "# 采集路径：startupJourney（冷启动 → 曲库首屏；HyperOS 下其余两条路径 profile 采集为空，见脚本注释）"
   echo "#"
   echo "# ⚠️ 不要手工编辑本文件——手改的行可能引用 dex 中不存在的类，"
   echo "#    导致 profgen 报 \"Cannot find class\" 或安装时静默丢弃。"
@@ -238,11 +270,18 @@ fi
 
 echo "  ✅ 已写入 $PROFILE_OUT"
 
-# 校验：规则里的类是否真的存在于 dex（用 debug APK 的 dex 做参照，
-# 因为 release 的 dex 被 R8 重命名过，源码类名会被 mapping 改写）
+# 校验：规则里的类是否真的存在于 dex。
+# 真机采集的 profile 类名是 R8 混淆后的短名（La0;），必须用 release dex 做参照
+#（同一次采集的 app benchmark 变体就是 release 语义 + R8）；debug dex 未混淆，
+# 用 debug 参照只有 4% 命中——那是给旧版手写 profile（源码类名）用的。
 echo ""
-echo "  校验：抽取类名与 APK dex 求交"
-python3 tools/verify_baseline_profile.py "$PROFILE_OUT" || {
+echo "  校验：抽取类名与 release APK dex 求交"
+REF_APK=$(find app/build/outputs/apk/release -name '*-universal-release.apk' 2>/dev/null | head -1)
+if [ -z "$REF_APK" ]; then
+  echo "::error::找不到参照用的 release APK（app/build/outputs/apk/release/*-universal-release.apk）"
+  exit 1
+fi
+python3 tools/verify_baseline_profile.py "$PROFILE_OUT" --apk "$REF_APK" || {
   echo "::error::校验失败"
   exit 1
 }

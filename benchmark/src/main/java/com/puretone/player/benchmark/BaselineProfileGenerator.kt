@@ -52,10 +52,19 @@ class BaselineProfileGenerator {
         )
     }
 
-    /** 等待条件：播放页出现播放控制按钮（contentDescription = "播放/暂停"）。 */
+    /**
+     * 等待条件：播放页标题「正在播放」。
+     *
+     * 两个历史坑：
+     * 1) 旧写法 By.desc("播放/暂停") 这个字面量根本不存在（主按钮真实描述是
+     *    pt_ui_003「暂停」/ pt_ui_004「播放」，且随播放态切换）；
+     * 2) 播放控制按钮（上一首/下一首/播放暂停）只在队列非空时渲染，采集环境
+     *    刻意不依赖曲库数据（空队列），所以任何控制按钮都不能当锚点。
+     * 「正在播放」是播放页顶部标题，空队列也恒定存在，是最稳的锚点。
+     */
     private fun MacrobenchmarkScope.awaitPlayerScreen() {
-        val btn = device.wait(Until.hasObject(By.desc("播放/暂停")), 20_000)
-        check(btn) { "播放页未在 20s 内出现「播放/暂停」按钮" }
+        val title = device.wait(Until.hasObject(By.text("正在播放")), 20_000)
+        check(title) { "播放页未在 20s 内出现「正在播放」标题——检查路由 extra 或启动异常" }
     }
 
     /** 等待条件：曲库页出现「歌曲」页签即视为首屏已渲染。 */
@@ -73,7 +82,11 @@ class BaselineProfileGenerator {
     @Test
     fun startupJourney() = baselineProfileRule.collect(
         packageName = packageName,
-        includeInStartupProfile = true,
+        // 启动专用 profile 在 HyperOS/API36 上采集为空（ProfileInstaller Skipping +
+        // ART "no valid profile"），collect() 会直接抛 "Generated Profile is empty"。
+        // 常规 profile 同样覆盖 profileBlock 内 startActivityAndWait 的冷启动栈，
+        // 故三条路径统一走常规采集，保证真机可产出有效 profile。
+        includeInStartupProfile = false,
     ) {
         pressHome()
         startActivityAndWait()
@@ -89,7 +102,7 @@ class BaselineProfileGenerator {
     @Test
     fun startupToPlayerJourney() = baselineProfileRule.collect(
         packageName = packageName,
-        includeInStartupProfile = true,
+        includeInStartupProfile = false, // 同 startupJourney：HyperOS 启动专用 profile 采集为空
     ) {
         pressHome()
         startActivityAndWait()
@@ -113,6 +126,7 @@ class BaselineProfileGenerator {
         openPlayerScreen()
         awaitPlayerScreen()
         device.findObject(By.desc("播放队列"))?.click()
-        device.wait(Until.hasObject(By.text("播放队列")), 5_000)
+        // 浮层标题是 pt_player_019「播放队列（N）」，用 textContains 兼容计数后缀。
+        device.wait(Until.hasObject(By.textContains("播放队列")), 5_000)
     }
 }

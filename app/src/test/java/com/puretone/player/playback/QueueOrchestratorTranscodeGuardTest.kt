@@ -63,4 +63,65 @@ class QueueOrchestratorTranscodeGuardTest {
             )
         )
     }
+
+    // ---------- R13-3：首曲 APE 转码后重读实时暂停意图 ----------
+
+    @Test
+    fun `APE首曲转码中用户暂停后恢复不得起播`() {
+        // autoPlay 快照=true（点播），但转码挂起期间用户按了暂停 → playWhenReady=false
+        assertFalse(
+            "转码恢复后必须尊重实时暂停意图",
+            QueueOrchestrator.shouldPlayAfterQueueApply(
+                isCasting = false,
+                isApe = true,
+                livePlayWhenReady = false,
+                autoPlay = true
+            )
+        )
+    }
+
+    @Test
+    fun `APE首曲转码期间未暂停则按实时意图起播`() {
+        assertTrue(
+            QueueOrchestrator.shouldPlayAfterQueueApply(
+                isCasting = false,
+                isApe = true,
+                livePlayWhenReady = true,
+                autoPlay = true
+            )
+        )
+    }
+
+    @Test
+    fun `非APE无挂起点保留autoPlay语义`() {
+        assertTrue(
+            QueueOrchestrator.shouldPlayAfterQueueApply(
+                isCasting = false,
+                isApe = false,
+                livePlayWhenReady = false,
+                autoPlay = true
+            )
+        )
+        assertFalse(
+            "续播恢复 autoPlay=false 时不被残留 playWhenReady 误改成起播",
+            QueueOrchestrator.shouldPlayAfterQueueApply(
+                isCasting = false,
+                isApe = false,
+                livePlayWhenReady = true,
+                autoPlay = false
+            )
+        )
+    }
+
+    @Test
+    fun `投屏态绝不起播本地`() {
+        assertFalse(
+            QueueOrchestrator.shouldPlayAfterQueueApply(
+                isCasting = true,
+                isApe = true,
+                livePlayWhenReady = true,
+                autoPlay = true
+            )
+        )
+    }
 }

@@ -110,7 +110,7 @@ class PlaybackManager @Inject constructor(
     private val widgetUpdater: WidgetUpdater,
     private val dlnaCast: DlnaCastManager,
     private val serviceLauncher: PlaybackServiceLauncher
-) : PlaybackControlSink, PlaybackQueueSink {
+) : PlaybackControlSink, PlaybackQueueSink, SessionCommandControl {
 
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
@@ -228,8 +228,10 @@ class PlaybackManager @Inject constructor(
                     }
                     if (prefix.isNotEmpty()) runCatching { sec.addMediaItems(0, prefix) }
                 }
-                // MediaSession 指向新主
-                runCatching { session?.setPlayer(sec) }
+                // R13-1：MediaSession 指向新主，必须经单一工厂重新包路由门面。
+                // 旧实现传裸 sec，永久顶掉 R12-4 的 SessionCommandRouter，换主后
+                // 系统媒体控件命令重新直达引擎（uiState/DataStore 撕裂、投屏态误启本地）。
+                runCatching { session?.setPlayer(wrapSessionPlayer(sec, this@PlaybackManager)) }
                 // 交换监听器：新主挂完整监听器，旧主（现为备援）挂轻量 secondaryListener。
                 // 监听器按实例取（而非共用一份），这样旧主残留的异步回调能被识别并丢弃。
                 out.removeListener(eventListener.primaryListenerFor(out))
@@ -404,6 +406,7 @@ class PlaybackManager @Inject constructor(
         scope = scope,
         playerProvider = { player },
         sessionProvider = { session },
+        sessionPlayerFor = { live -> wrapSessionPlayer(live, this@PlaybackManager) },
         pause = { this@PlaybackManager.pause() },
         play = { this@PlaybackManager.play() },
         next = { this@PlaybackManager.next() },
@@ -659,15 +662,15 @@ class PlaybackManager @Inject constructor(
     // ---------- 播放控制（逻辑下沉至 PlaybackController，此处仅转发） ----------
 
     fun togglePlayPause() = controller.togglePlayPause()
-    fun play() = controller.play()
-    fun pause() = controller.pause()
+    override fun play() = controller.play()
+    override fun pause() = controller.pause()
     fun stop() = controller.stop()
-    fun next() = controller.next()
-    fun previous() = controller.previous()
-    fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
-    fun setRepeatMode(mode: RepeatMode) = controller.setRepeatMode(mode)
-    fun setShuffle(enabled: Boolean) = controller.setShuffle(enabled)
-    fun setSpeed(speed: Float) = controller.setSpeed(speed)
+    override fun next() = controller.next()
+    override fun previous() = controller.previous()
+    override fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
+    override fun setRepeatMode(mode: RepeatMode) = controller.setRepeatMode(mode)
+    override fun setShuffle(enabled: Boolean) = controller.setShuffle(enabled)
+    override fun setSpeed(speed: Float) = controller.setSpeed(speed)
     fun setSleepTimer(minutes: Int) = controller.setSleepTimer(minutes)
     fun setSleepTimerEndOfTrack() = controller.setSleepTimerEndOfTrack()
     fun dismissError() = controller.dismissError()

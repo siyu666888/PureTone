@@ -29,17 +29,29 @@ class PlaybackOrderStateTest {
 
     @Test
     fun `系统媒体控件下发的repeatMode能映射回UI三态`() {
-        assertEquals(RepeatMode.OFF, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_OFF))
+        // R13-2：系统 OFF 按三态语义归为 ALL（顺序播放），与设置流 OFF→ALL 规整同源，
+        // 避免「不循环」在设置发射/重启后静默变回列表循环。
+        assertEquals(RepeatMode.ALL, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_OFF))
         assertEquals(RepeatMode.ALL, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_ALL))
         assertEquals(RepeatMode.ONE, PlaybackOrderState.uiRepeatModeOf(Player.REPEAT_MODE_ONE))
-        assertEquals(RepeatMode.OFF, PlaybackOrderState.uiRepeatModeOf(-1))
+        assertEquals(RepeatMode.ALL, PlaybackOrderState.uiRepeatModeOf(-1))
     }
 
     @Test
-    fun `循环模式映射往返一致`() {
-        RepeatMode.entries.forEach { mode ->
-            assertEquals(mode, PlaybackOrderState.uiRepeatModeOf(PlaybackOrderState.playerRepeatModeOf(mode)))
-        }
+    fun `循环模式映射往返一致_OFF单向归入ALL`() {
+        // ALL/ONE 双向往返一致；OFF 是单向归并（系统无独立不循环态）。
+        assertEquals(
+            RepeatMode.ALL,
+            PlaybackOrderState.uiRepeatModeOf(PlaybackOrderState.playerRepeatModeOf(RepeatMode.OFF))
+        )
+        assertEquals(
+            RepeatMode.ALL,
+            PlaybackOrderState.uiRepeatModeOf(PlaybackOrderState.playerRepeatModeOf(RepeatMode.ALL))
+        )
+        assertEquals(
+            RepeatMode.ONE,
+            PlaybackOrderState.uiRepeatModeOf(PlaybackOrderState.playerRepeatModeOf(RepeatMode.ONE))
+        )
     }
 
     @Test

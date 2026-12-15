@@ -1,6 +1,7 @@
 package com.puretone.player.playback
 
 import android.util.Log
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -46,6 +47,8 @@ internal class CastSessionController(
     private val scope: CoroutineScope,
     private val playerProvider: () -> ExoPlayer?,
     private val sessionProvider: () -> MediaSession?,
+    /** R13-1：装进 MediaSession 的 player 必须经单一工厂包路由门面，禁止裸 player */
+    private val sessionPlayerFor: (Player) -> Player,
     private val pause: () -> Unit,
     private val play: () -> Unit,
     private val next: () -> Unit,
@@ -279,7 +282,9 @@ internal class CastSessionController(
         val target = if (toCast) castPlayer else playerProvider()
         val s = sessionProvider()
         if (target == null || s == null) return
-        runCatching { s.setPlayer(target) }
+        // R13-1：经单一工厂包装后再装回会话。旧实现传裸 target，投屏往返一次后
+        // R12-4 的路由门面被永久顶掉，系统媒体控件命令直达裸引擎。
+        runCatching { s.setPlayer(sessionPlayerFor(target)) }
             .onFailure { Log.w(TAG, "session.setPlayer failed (toCast=$toCast)", it) }
             .onSuccess { routedToCast = toCast }
     }

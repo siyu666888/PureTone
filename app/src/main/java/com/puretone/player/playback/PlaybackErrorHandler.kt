@@ -64,6 +64,20 @@ internal class PlaybackErrorHandler(
             action: FailureAction,
             playWhenReady: Boolean,
         ): Boolean = action.needsResume && playWhenReady
+
+        /**
+         * R13-5：把「是否续播」的决策与 play/pause 落地合并为可注入窄接口，供调用点级
+         * 单测锁定。R12-3 旧测试只调 [resumesAfterFailure] 纯函数，生产若把调用点改回
+         * 无条件 `play()` 仍全绿；本函数让替身直接捕获「最终到底 play 还是 pause」。
+         */
+        internal fun resumeOrPauseAfterFailure(
+            action: FailureAction,
+            resume: Boolean,
+            play: () -> Unit,
+            pause: () -> Unit
+        ) {
+            if (resumesAfterFailure(action, resume)) play() else pause()
+        }
     }
 
     /** 处理一次播放错误（由 [PlaybackManager.onError] 转发） */
@@ -142,14 +156,14 @@ internal class PlaybackErrorHandler(
             consecutiveErrorSkips = 0
             PlaybackEventLog.record("error-give-up", "连续失败超过上限，暂停并保留队列")
         }
-        val shouldResume = resumesAfterFailure(action, resume)
         when (action) {
             FailureAction.PLAY_NEXT -> {
                 p.seekToNextMediaItem()
                 // prepare 仍要执行：ExoPlayer 出错后落 IDLE，必须先回到可播放态；
-                // 但播放/暂停按实时意图决定（R11-7 + R12-3 同口径）。
+                // 但播放/暂停按实时意图决定（R11-7 + R12-3 同口径，R13-5 下沉到
+                // resumeOrPauseAfterFailure 以锁调用点）。
                 p.prepare()
-                if (shouldResume) p.play() else p.pause()
+                resumeOrPauseAfterFailure(action, resume, play = { p.play() }, pause = { p.pause() })
             }
             // 已到队列末尾：列表循环（ALL / ONE，ONE 时 hasNext 恒 true 走不到这里）
             // 情况下回绕到第一首再试，否则正常结束。
@@ -157,7 +171,7 @@ internal class PlaybackErrorHandler(
                 val first = p.currentTimeline.getFirstWindowIndex(p.shuffleModeEnabled)
                 p.seekTo(if (first >= 0) first else 0, 0L)
                 p.prepare()
-                if (shouldResume) p.play() else p.pause()
+                resumeOrPauseAfterFailure(action, resume, play = { p.play() }, pause = { p.pause() })
             }
             FailureAction.GIVE_UP, FailureAction.PAUSE -> p.pause()
         }

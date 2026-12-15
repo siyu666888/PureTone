@@ -86,4 +86,54 @@ class PlaybackErrorRecoveryTest {
             PlaybackErrorHandler.resumesAfterFailure(FailureAction.GIVE_UP, playWhenReady = true)
         )
     }
+
+    // ---------- R13-5：调用点级锁定（捕获最终 play/pause 决策） ----------
+
+    @Test
+    fun `调用点_转码期间暂停时最终落地pause而非play`() {
+        val calls = mutableListOf<String>()
+        PlaybackErrorHandler.resumeOrPauseAfterFailure(
+            action = FailureAction.PLAY_NEXT,
+            resume = false, // live.playWhenReady=false（转码期间用户暂停）
+            play = { calls += "play" },
+            pause = { calls += "pause" }
+        )
+        assertEquals(listOf("pause"), calls)
+    }
+
+    @Test
+    fun `调用点_实时意图为播时PLAY_NEXT落地play`() {
+        val calls = mutableListOf<String>()
+        PlaybackErrorHandler.resumeOrPauseAfterFailure(
+            action = FailureAction.PLAY_NEXT,
+            resume = true,
+            play = { calls += "play" },
+            pause = { calls += "pause" }
+        )
+        assertEquals(listOf("play"), calls)
+    }
+
+    @Test
+    fun `调用点_回绕动作同样尊重暂停意图`() {
+        val calls = mutableListOf<String>()
+        PlaybackErrorHandler.resumeOrPauseAfterFailure(
+            action = FailureAction.WRAP_AND_PLAY,
+            resume = false,
+            play = { calls += "play" },
+            pause = { calls += "pause" }
+        )
+        assertEquals(listOf("pause"), calls)
+    }
+
+    @Test
+    fun `调用点_GIVE_UP从不自动出声`() {
+        val calls = mutableListOf<String>()
+        PlaybackErrorHandler.resumeOrPauseAfterFailure(
+            action = FailureAction.GIVE_UP,
+            resume = true,
+            play = { calls += "play" },
+            pause = { calls += "pause" }
+        )
+        assertEquals(listOf("pause"), calls)
+    }
 }

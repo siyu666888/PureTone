@@ -24,14 +24,18 @@ internal object PlaybackOrderState {
     }
 
     /**
-     * R12-4：Media3 repeatMode → UI 三态。系统媒体控件（通知栏/锁屏/车机）下发
-     * `setRepeatMode` 时经 [PlaybackService.SessionCommandRouter] 回到编排层，
-     * 必须映射回 UI 值才能更新 uiState 并写 DataStore（未知值保守归 OFF）。
+     * R12-4 / R13-2：Media3 repeatMode → UI 三态。系统媒体控件（通知栏/锁屏/车机）
+     * 下发 `setRepeatMode` 时经 [SessionCommandRouter] 回到编排层，必须映射回 UI 值
+     * 才能更新 uiState 并写 DataStore。
+     *
+     * R13-2：项目是「顺序→随机→单曲」三态，无独立「不循环」态；设置流
+     * [PlaybackSettingsApplier.applyPlayOrder] 把任何非 ALL/ONE 的持久化值规整为 ALL。
+     * 系统 OFF 必须同样映射为 ALL（顺序播放=单一真值），否则用户经系统循环键表达的
+     * 「不循环」会在下次设置发射或重启后静默变回列表循环，UI 图标也短暂失真。
      */
     fun uiRepeatModeOf(playerRepeatMode: Int): RepeatMode = when (playerRepeatMode) {
-        Player.REPEAT_MODE_ALL -> RepeatMode.ALL
         Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-        else -> RepeatMode.OFF
+        else -> RepeatMode.ALL
     }
 
     /** 倍速钳制：与设置入口同一边界，防止异常持久化值灌给引擎 */

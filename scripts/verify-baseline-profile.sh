@@ -30,40 +30,47 @@ if [ ! -f "$PROFILE" ]; then
   exit 1
 fi
 
+# --- 来源标记（决定参照 APK：采集版是 R8 混淆类名，必须用 release dex）---
+if grep -q "由 scripts/collect-baseline-profile.sh 于物理设备实测采集生成" "$PROFILE"; then
+  echo "  ✅ 标记为「物理设备实测采集产出」"
+  IS_COLLECTED=1
+elif grep -q "手写 Baseline Profile" "$PROFILE"; then
+  echo "  ⚠️ 当前为「手写占位」版本（源码类名，用 debug dex 参照）"
+  IS_COLLECTED=0
+else
+  echo "::error::profile 文件头既没有「采集产出」标记也没有「手写占位」标记"
+  echo "  请参照 scripts/collect-baseline-profile.sh 生成的格式补齐文件头"
+  exit 1
+fi
+
 # --- ① 类存在性校验（核心）---
 echo ""
 echo "[1/2] 校验规则中的类是否存在于 dex"
 if [ -z "$DEBUG_APK" ]; then
-  # 取最新构建的 debug APK（universal 优先——它含全部 ABI，类最全）
-  DEBUG_APK=$(ls app/build/outputs/apk/debug/*universal*.apk 2>/dev/null | head -1)
-  [ -z "$DEBUG_APK" ] && DEBUG_APK=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
-fi
-
-if [ -z "$DEBUG_APK" ] || [ ! -f "$DEBUG_APK" ]; then
-  echo "::error::找不到 debug APK 作为参照。请先执行 ./gradlew assembleDebug"
-  exit 1
+  if [ "$IS_COLLECTED" = "1" ]; then
+    # 真机采集的 profile 类名经 R8 混淆（La0;），必须用 release dex 参照；
+    # debug dex 是源码类名，只有约 4% 命中，会假失败。CI 在更早步骤已 assembleRelease。
+    DEBUG_APK=$(ls app/build/outputs/apk/release/*universal-release.apk 2>/dev/null | head -1)
+    [ -z "$DEBUG_APK" ] && DEBUG_APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
+    if [ -z "$DEBUG_APK" ]; then
+      echo "::error::采集版 profile 需要 release APK 作参照。请先执行 ./gradlew assembleRelease"
+      exit 1
+    fi
+  else
+    # 手写占位版是源码类名，用未混淆的 debug dex（universal 优先——含全部 ABI）
+    DEBUG_APK=$(ls app/build/outputs/apk/debug/*universal*.apk 2>/dev/null | head -1)
+    [ -z "$DEBUG_APK" ] && DEBUG_APK=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+    if [ -z "$DEBUG_APK" ]; then
+      echo "::error::找不到 debug APK 作为参照。请先执行 ./gradlew assembleDebug"
+      exit 1
+    fi
+  fi
 fi
 echo "  参照 APK：$DEBUG_APK"
 
 if ! python3 tools/verify_baseline_profile.py "$PROFILE" --apk "$DEBUG_APK"; then
   echo ""
   echo "::error::Baseline Profile 校验失败——存在 dex 中不存在的类（会被静默丢弃）"
-  exit 1
-fi
-
-# --- ② 来源标记校验 ---
-echo ""
-echo "[2/2] 校验来源标记"
-if grep -q "由 scripts/collect-baseline-profile.sh 于物理设备实测采集生成" "$PROFILE"; then
-  echo "  ✅ 标记为「物理设备实测采集产出」"
-  IS_COLLECTED=1
-elif grep -q "手写 Baseline Profile" "$PROFILE"; then
-  echo "  ⚠️ 当前为「手写占位」版本（P2-1 已交付采集链路，待有真机时执行采集替换）"
-  echo "     执行：scripts/collect-baseline-profile.sh"
-  IS_COLLECTED=0
-else
-  echo "::error::profile 文件头既没有「采集产出」标记也没有「手写占位」标记"
-  echo "  请参照 scripts/collect-baseline-profile.sh 生成的格式补齐文件头"
   exit 1
 fi
 

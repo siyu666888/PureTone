@@ -81,6 +81,7 @@ class CastSessionControllerTest {
             scope = scope,
             playerProvider = { null },
             sessionProvider = { null },
+            sessionPlayerFor = { it },
             pause = { timeline += "pause-local" },
             play = { timeline += "play-local" },
             next = { timeline += "next" },
